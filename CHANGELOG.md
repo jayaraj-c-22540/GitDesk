@@ -1,0 +1,185 @@
+# Changelog
+
+## 0.5.1 — Responsive three-state staging
+
+### Staging state
+
+- Replaced the changed-file checkbox with an accessible three-state control:
+  empty for working-only changes, a minus for partially staged files, and a check
+  mark for fully staged files.
+- Applied the same empty/minus/check model to the visible-files bulk control.
+- Kept partially staged files in both Staged and Working scopes, including a file
+  containing only one staged line.
+- Added clearer context-menu actions for staging remaining changes or unstaging
+  only the staged portion of a mixed file.
+
+### Responsiveness
+
+- Cached selectable diff nodes and batched line/hunk paints with
+  `requestAnimationFrame`, removing the former full-DOM scan on every selection
+  and drag event.
+- Added a lightweight working-tree state response to index-changing actions so
+  stage, unstage, and partial-patch operations do not reload unrelated repository
+  metadata.
+- Removed duplicate diff/list reloads, preserved changed-file scroll position, and
+  ignored stale asynchronous diff responses after rapid file or mode changes.
+
+### Tests
+
+- Added a real Chromium regression that performs one-line partial stage and
+  partial unstage operations, verifies porcelain-v2 `MM`, checks Staged/Working
+  scope visibility, exercises the minus/check transitions, and selects 500 lines
+  in a large diff.
+- Added JavaScript staging-state tests, a Git working-tree-state regression, and
+  an API test confirming stage responses include fresh lightweight status.
+
+## 0.5.0 — Review workspace, precise line staging, and visual system
+
+### Partial staging
+
+- Added direct line-by-line and hunk-level staging and unstaging from rendered
+  diffs, including drag selection across line numbers.
+- Added Select all, Clear, selected-line counts, and context actions for applying
+  only the chosen additions or deletions.
+- Preserved all unselected changes when generating and applying partial patches.
+- Added a real Git regression that partially stages and partially unstages a
+  tracked file whose path contains spaces.
+
+### Branch review
+
+- Added a separate branch-review window so review work no longer displaces the
+  main repository workspace.
+- Added base/head branch selectors, searchable hierarchical file navigation,
+  change-type filters, viewed-file progress, commit inspection, unified and
+  side-by-side modes, context-line control, whitespace suppression, and wrapping.
+- Added comparison APIs for per-file status and statistics, rename/copy paths,
+  binary detection, commit ranges, and path-scoped diffs.
+
+### Interface
+
+- Replaced miscellaneous text glyphs with a bundled SVG icon system used across
+  navigation, staging, review, menus, status controls, and dialogs.
+- Replaced dot-like close affordances with clearly sized X icons.
+- Reworked checkboxes and indeterminate states for a consistent appearance in
+  both the main application and branch-review window.
+
+### Tests
+
+- Added backend comparison tests and an end-to-end partial stage/unstage test.
+- Extended JavaScript and shell syntax validation to the review workspace and
+  partial-stage regression harness.
+
+## 0.4.2 — Path-safe porcelain-v2 status parsing
+
+### Correctness
+
+- Fixed normal type-1 porcelain-v2 records so the complete tracked path remains
+  in the ninth field, even when directory names or filenames contain spaces.
+- Kept type-2 rename/copy records on their ten-field parser and unmerged records
+  on their eleven-field parser.
+- Preserved rename and copy classification while parsing type-2 paths with spaces.
+- Prevented stage and unstage actions from receiving truncated pathspecs such as
+  `line suite/Command line test.html`.
+
+### Tests
+
+- Added staged and unstaged parser cases for spaces in directory names, spaces in
+  filenames, and multiple spaces across a path.
+- Added a real Git repository regression test that modifies, stages, and unstages
+  each spaced tracked path individually and verifies the exact porcelain-v2 path.
+
+## 0.4.1 — Safe Git index-lock recovery
+
+### Recovery workflow
+
+- Replaced raw `.git/index.lock` failures with a guided repository-recovery dialog.
+- Added resolved lock-path, age, modification-time, and related-process diagnostics.
+- Added Repository menu and command-palette actions for inspecting the lock manually.
+- Added automatic retry after a verified stale lock is removed.
+
+### Safety and concurrency
+
+- Added a short preflight wait so temporary locks from normal Git commands can clear.
+- Added Linux `/proc` inspection for Git processes in the active repository and
+  processes holding the lock file open.
+- Refused automatic removal for recent, non-regular, changing, actively used, or
+  unverifiable lock files.
+- Added a two-pass safety check and atomic quarantine before stale-lock deletion.
+- Serialized repository-changing backend requests and rejected overlapping actions.
+- Disabled repeated modal submission while an operation is running.
+
+### Tests
+
+- Added tests for native Git lock-message recognition, recent-lock rejection,
+  stale-lock removal, typed preflight errors, active-process blocking, API error
+  classification, and operation categories.
+
+## 0.4.0 — Interface correctness and diff usability
+
+### Diff presentation
+
+- Removed raw `diff --git`, `index`, `---`, and `+++` metadata from rendered diffs.
+- Added persistent long-line wrapping and Before/After headings for split diffs.
+- Prevented source lines and split columns from overflowing their available pane.
+
+### Layout and history
+
+- Added resizable repository and commit-detail panes and a commit-detail collapse control.
+- Added ellipsis and wrapping safeguards for long repositories, branches, remotes, references, commit text, and file paths.
+- Clarified the history range gesture as Shift-click and renamed Undo to Undo commit.
+- Replaced the selected commit's inappropriate Cherry-pick button with Copy SHA.
+
+### Correctness and safety
+
+- Fixed history so only commits absent from remote history are marked unpushed.
+- Prevented undo from rewriting commits already present on a remote.
+- Changed partial staging to open with no selected lines and limited line toggling to line-number clicks.
+- Added persistent preferences and tests for line wrapping and resizable panes.
+
+## 0.3.0 — Enhanced desktop workflow
+
+### Interface
+
+- Reworked the application shell into a denser GitHub Desktop-inspired workspace.
+- Added a GitHub account pill, remote browser action, default-branch update action,
+  pull-request preview, repository tool shortcut, richer status bar, and responsive
+  layouts for smaller desktop windows.
+- Added changed-file search and All, Staged, Working, and Conflicts scopes.
+- Added clearer file-state badges, conflict presentation, empty states, dialogs,
+  drawers, check summaries, account views, and GitHub repository cards.
+- Expanded the command palette, menus, and keyboard shortcuts.
+
+### Working tree and history
+
+- Added best-effort live working-tree refresh through a lightweight repository
+  fingerprint endpoint.
+- Added open-in-editor, reveal-in-file-manager, copy-path, ignore-path, and
+  ignore-extension file actions.
+- Added conflict-side selection and mark-resolved actions.
+- Added consecutive multi-commit selection and aggregate range diffs.
+- Fixed changed-file display for root commits.
+- Hardened diff paths and range endpoints before invoking Git.
+
+### Branch and remote workflows
+
+- Added primary remote, browser URL, hosting provider, and default-branch detection.
+- Added fetch-then-merge and fetch-then-rebase updates from the default branch.
+- Added pull-request comparison previews before creation.
+- Removed symbolic remote HEAD aliases from the branch list.
+
+### GitHub CLI integration
+
+- Added authenticated account state and a repository browser for cloning.
+- Added pull-request check summaries, browser opening, checkout, and failed-check
+  re-run actions.
+- Added bounded timeouts and clearer errors for GitHub CLI reads.
+
+### Reliability and tests
+
+- Parallelized independent repository metadata reads during refresh.
+- Fixed operation detection for worktrees whose `.git` file uses a relative path.
+- Added tests for remote URL conversion, root commits, commit ranges, ignore rules,
+  conflict resolution, and symbolic remote HEAD filtering.
+- Kept browser storage optional so the native WebKit configuration can disable
+  persistent HTML storage without preventing startup.
+- Added a GTK-independent `make test-headless` target and portable smoke test for CI.

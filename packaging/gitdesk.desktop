@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=GitDesk
+Comment=Visual Git client for Ubuntu
+Exec=gitdesk
+Icon=gitdesk
+Terminal=false
+Type=Application
+Categories=Development;RevisionControl;
+Keywords=git;repository;branch;commit;
+StartupNotify=true
+

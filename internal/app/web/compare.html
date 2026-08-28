@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="gitdesk-token" content="__GITDESK_TOKEN__" />
+    <title>GitDesk · Branch review</title>
+    <link rel="stylesheet" href="/assets/compare.css" />
+  </head>
+  <body>
+    <div class="review-shell">
+      <header class="review-header">
+        <div class="review-heading-row">
+          <div class="review-brand" aria-label="GitDesk branch review">
+            <span class="review-brand-mark">
+              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-git-pull-request"></use></svg>
+            </span>
+            <span><strong>Review changes</strong><small id="repositoryLabel">GitDesk branch comparison</small></span>
+          </div>
+          <div class="review-window-actions">
+            <button class="icon-button" id="refreshReview" title="Refresh comparison" aria-label="Refresh comparison">
+              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-refresh-cw"></use></svg>
+            </button>
+            <button class="icon-button" id="closeReview" title="Close review window" aria-label="Close review window">
+              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-x"></use></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="review-branch-row">
+          <label class="branch-field">
+            <span>Base</span>
+            <span class="branch-select-wrap">
+              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-git-branch"></use></svg>
+              <select id="baseBranch" aria-label="Base branch"></select>
+              <svg class="icon chevron" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-down"></use></svg>
+            </span>
+          </label>
+          <span class="branch-direction" aria-hidden="true">
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-arrow-left-right"></use></svg>
+          </span>
+          <label class="branch-field">
+            <span>Compare</span>
+            <span class="branch-select-wrap">
+              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-git-branch"></use></svg>
+              <select id="headBranch" aria-label="Compare branch"></select>
+              <svg class="icon chevron" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-down"></use></svg>
+            </span>
+          </label>
+          <button class="primary-button button-with-icon" id="runComparison">
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-arrow-left-right"></use></svg>
+            <span>Compare branches</span>
+          </button>
+          <div class="comparison-summary" id="comparisonSummary" aria-live="polite"></div>
+        </div>
+
+        <nav class="review-tabs" aria-label="Review sections">
+          <button class="review-tab active" data-review-tab="files">
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-file-code"></use></svg>
+            <span>File changes</span><b id="fileTabCount">0</b>
+          </button>
+          <button class="review-tab" data-review-tab="commits">
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-git-commit"></use></svg>
+            <span>Commits</span><b id="commitTabCount">0</b>
+          </button>
+        </nav>
+      </header>
+
+      <main class="review-main">
+        <aside class="review-sidebar" id="reviewSidebar">
+          <div class="sidebar-tabs" role="tablist">
+            <button class="active" data-sidebar-tab="navigation" role="tab">
+              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-list-tree"></use></svg>
+              <span>Navigation</span>
+            </button>
+            <button data-sidebar-tab="filter" role="tab">
+              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-filter"></use></svg>
+              <span>Filter</span>
+            </button>
+          </div>
+          <div class="review-search">
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-search"></use></svg>
+            <input id="reviewSearch" placeholder="Search changed files" autocomplete="off" />
+            <button class="icon-button hidden" id="clearReviewSearch" aria-label="Clear file search" title="Clear search">
+              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-x"></use></svg>
+            </button>
+          </div>
+          <div class="sidebar-panel" id="navigationPanel">
+            <div class="sidebar-section-heading"><span id="navigationCount">0 files</span><button class="text-button" id="collapseFolders">Collapse all</button></div>
+            <div class="file-tree" id="fileTree"></div>
+          </div>
+          <div class="sidebar-panel hidden" id="filterPanel">
+            <div class="filter-chips" id="filterChips">
+              <button class="active" data-file-filter="all">All</button>
+              <button data-file-filter="unviewed">Unviewed</button>
+              <button data-file-filter="viewed">Viewed</button>
+              <button data-file-filter="added">Added</button>
+              <button data-file-filter="modified">Modified</button>
+              <button data-file-filter="deleted">Deleted</button>
+              <button data-file-filter="renamed">Renamed</button>
+            </div>
+            <div class="flat-file-list" id="flatFileList"></div>
+          </div>
+        </aside>
+
+        <section class="review-content">
+          <div class="review-files-view" id="filesView">
+            <div class="review-overview-bar">
+              <div class="review-overview-primary">
+                <span class="overview-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-file-code"></use></svg></span>
+                <span><strong id="overviewFileCount">0 files changed</strong><small id="overviewMeta">Choose branches to begin a review.</small></span>
+              </div>
+              <div class="viewed-progress">
+                <strong id="viewedProgress">0 / 0 files viewed</strong>
+                <span class="progress-track"><i id="viewedProgressBar"></i></span>
+              </div>
+            </div>
+
+            <article class="review-file-card hidden" id="reviewFileCard">
+              <header class="review-file-header">
+                <div class="review-file-title">
+                  <span class="file-status-icon" id="selectedFileStatus">M</span>
+                  <span><strong id="selectedFileName">Select a file</strong><small id="selectedFileDirectory"></small></span>
+                </div>
+                <div class="review-file-actions">
+                  <span class="file-stats" id="selectedFileStats"></span>
+                  <label class="viewed-checkbox"><input type="checkbox" id="markViewed" /><span>Viewed</span></label>
+                  <button class="icon-button" id="previousFile" title="Previous changed file" aria-label="Previous changed file">
+                    <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-left"></use></svg>
+                  </button>
+                  <button class="icon-button" id="nextFile" title="Next changed file" aria-label="Next changed file">
+                    <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-right"></use></svg>
+                  </button>
+                  <button class="icon-button" id="openComparedFile" title="Open file in editor" aria-label="Open file in editor">
+                    <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-code"></use></svg>
+                  </button>
+                  <button class="icon-button" id="copyComparedPath" title="Copy file path" aria-label="Copy file path">
+                    <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-copy"></use></svg>
+                  </button>
+                </div>
+              </header>
+              <div class="review-diff-toolbar">
+                <div class="context-control">
+                  <span>Context</span>
+                  <select id="contextLines" aria-label="Diff context lines">
+                    <option value="3">3 lines</option>
+                    <option value="20">20 lines</option>
+                    <option value="999999">All unchanged lines</option>
+                  </select>
+                </div>
+                <label class="toolbar-check"><input type="checkbox" id="ignoreWhitespace" /><span>Ignore whitespace</span></label>
+                <button class="toggle-button active" id="wrapReview" aria-pressed="true" title="Wrap long lines">
+                  <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-wrap-text"></use></svg><span>Wrap</span>
+                </button>
+                <div class="layout-switch" aria-label="Diff layout">
+                  <button data-review-layout="unified" title="Unified diff"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-rows-3"></use></svg><span>Unified</span></button>
+                  <button class="active" data-review-layout="split" title="Side-by-side diff"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-columns-2"></use></svg><span>Side by side</span></button>
+                </div>
+              </div>
+              <div class="review-diff wrap-lines" id="reviewDiff"></div>
+            </article>
+
+            <div class="review-empty" id="reviewEmpty">
+              <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-arrow-left-right"></use></svg></span>
+              <h2>Open a branch comparison</h2>
+              <p>Select a base and compare branch to review every changed file in a dedicated window.</p>
+            </div>
+          </div>
+
+          <div class="review-commits-view hidden" id="commitsView">
+            <div class="commits-heading">
+              <span><strong id="commitsHeading">Commits in compare branch</strong><small id="commitsMeta"></small></span>
+            </div>
+            <div class="review-commit-list" id="reviewCommitList"></div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="review-status-bar">
+        <span class="status-light" id="reviewStatusLight"></span><span id="reviewStatus">Ready</span>
+        <span class="status-spacer"></span>
+        <span id="mergeBaseLabel"></span>
+        <span>GitDesk 0.5</span>
+      </footer>
+    </div>
+
+    <div class="review-toast-stack" id="reviewToasts" aria-live="polite"></div>
+    <script src="/assets/compare.js" defer></script>
+  </body>
+</html>

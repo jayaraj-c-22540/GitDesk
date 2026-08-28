@@ -1,0 +1,298 @@
+# GitDesk
+
+GitDesk is an original, single-window Git client for Ubuntu. It is a Go desktop application with an embedded HTML/CSS/JavaScript interface. The Go process starts a loopback-only web server and presents it inside a native WebKitGTK window; it does not start Chrome, Firefox, or another external browser.
+
+Current source version: **0.5.1**.
+
+The project does **not** copy or depend on GitHub Desktop, a GitHub Desktop Linux fork, Electron, Wails, or another Git GUI codebase. The UI, API, Git command layer, native window bridge, and packaging in this repository were written specifically for this project.
+
+## Interface
+
+The main window follows a focused three-part workflow:
+
+1. The repository bar selects a repository, worktree, branch, and synchronization action.
+2. The left pane switches between changed files and commit history.
+3. The main pane displays unified or side-by-side diffs. History mode keeps the commit list, changed-file list, and selected diff visible together.
+
+The compact repository toolbar also exposes remote hosting, GitHub account state,
+default-branch updates, pull-request previews, and synchronization status.
+Advanced operations are available through the Repository, Branch, and Actions
+menus and the Operations drawer. `Ctrl+K` opens the command palette.
+
+### Version 0.5.1 responsive three-state staging
+
+- Uses explicit empty, minus, and check-mark file controls for unstaged, partially
+  staged, and fully staged files; the bulk control follows the same three-state
+  behavior
+- Keeps a file with even one staged line visible in both the **Staged** and
+  **Working** scopes while reporting it as partially staged
+- Updates line and hunk selections through cached diff nodes and one animation-frame
+  batch instead of rescanning and rebuilding the complete diff on every click or
+  drag event
+- Returns a lightweight porcelain-v2 working-tree snapshot directly from stage,
+  unstage, partial-patch, discard, conflict, and ignore operations instead of
+  rebuilding branches, remotes, tags, stashes, worktrees, and LFS state
+- Preserves file-list scroll position, rejects stale diff responses after rapid
+  navigation, and avoids duplicate list/diff reloads after staging operations
+- Adds unit, Git integration, API, and real Chromium tests for partial files, paths
+  containing spaces, one-line stage/unstage operations, scope visibility, tri-state
+  controls, and large-diff selection responsiveness
+
+### Version 0.5.0 review workspace, precise staging, and icon refresh
+
+- Adds true line-by-line and hunk-level staging and unstaging from both unified
+  and side-by-side diffs, with drag selection, Select all, Clear, and an explicit
+  Stage/Unstage selected lines action
+- Preserves unselected edits while applying a generated patch and includes a
+  real-repository regression test for partial stage and partial unstage on paths
+  containing spaces
+- Adds a dedicated branch-review window with base/head selectors, searchable
+  hierarchical file navigation, change filters, viewed progress, commit review,
+  unified/split modes, context controls, whitespace handling, and line wrapping
+- Adds comparison APIs that return per-file status, additions, deletions, binary
+  state, rename/copy paths, commit ranges, and file-scoped diffs
+- Replaces inconsistent glyphs and dot-like close controls with a local SVG icon
+  system and refreshes checkboxes, tri-state controls, toolbars, menus, and review
+  actions for consistent sizing and accessibility
+
+### Version 0.4.2 path-safe staging and unstaging
+
+- Preserves the complete path in normal porcelain-v2 type-1 status records,
+  including spaces in directory names, spaces in filenames, and repeated spaces
+- Uses record-specific field counts for type-1, type-2 rename/copy, and unmerged
+  status records instead of applying one split limit to every tracked record
+- Prevents the changed-file list from sending truncated pathspecs to Git when a
+  tracked file is staged or unstaged
+- Adds parser and real-repository regression tests that stage and unstage all
+  supported spaced-path cases individually
+
+### Version 0.4.1 repository-lock recovery
+
+- Detects Git's `.git/index.lock` failure and replaces the raw fatal message with
+  a guided recovery dialog
+- Waits briefly for normal Git operations to finish before reporting a lock
+- Shows the exact resolved lock path, age, modification time, and related Git
+  processes on Ubuntu
+- Removes a stale lock only after two process checks, a minimum lock age, file
+  identity verification, and an atomic quarantine step
+- Serializes repository-changing GitDesk requests and rejects accidental
+  overlapping operations instead of letting them race for Git lock files
+- Provides **Repository → Repository lock…** and a command-palette action for
+  inspecting the lock at any time
+
+### Version 0.4 interface correction and workflow upgrade
+
+- Corrected split-diff rendering with Before/After headings, hidden patch metadata,
+  wrapped long lines, and no horizontal pane overflow
+- Added resizable repository and commit-detail panes plus a collapsible commit pane
+  for large diffs and smaller desktop windows
+- Constrained long repository, branch, remote, commit, reference, path, and source-line
+  text to its pane instead of allowing it to overlap neighboring controls
+- Protected published commits from Undo commit and marked only commits absent from
+  all remote history as unpushed
+- Started partial line staging with no implicit selection and limited line toggling
+  to line-number clicks so source text remains selectable
+- Clarified Shift-click commit-range selection and replaced the selected commit's
+  inappropriate Cherry-pick shortcut with Copy SHA
+- Kept the searchable file list, live working-tree refresh, conflict resolution,
+  pull-request preview, GitHub account browser, checks, checkout, failed-check re-runs,
+  file actions, and command-palette workflows introduced in 0.3
+
+## Included features
+
+### Repository management
+
+- Open any existing worktree and remember recent repositories
+- Create a repository with an initial branch, README, `.gitignore`, and license text
+- Clone over HTTPS or SSH, select a branch, make a shallow clone, and initialize submodules
+- Browse repositories available to the authenticated GitHub CLI account before cloning
+- Launch the current repository in an editor, terminal, or file manager
+- Open the selected file in an editor, reveal it in the file manager, or open the repository remote in a browser
+- Work with GitHub, GitHub Enterprise, self-hosted Git servers, and local remotes
+
+### Working tree and commits
+
+- Parse Git porcelain v2 status, including staged, unstaged, untracked, renamed, copied, deleted, type-changed, and conflicted paths
+- Unified diff rendering with optional whitespace suppression
+- Stage or unstage individual files or all files with empty, partial, and fully staged controls
+- Edit and apply unified patches for partial staging or reversal
+- Select changed diff lines and stage or unstage them directly
+- Restore tracked files; move discarded untracked paths into the freedesktop Trash
+- Add exact-path or extension rules to `.gitignore` from a file context menu
+- Commit with a summary, description, co-authors, signing, amend mode, or bypassed hooks
+- Run native Git hooks and show their errors
+- Browse and filter commit history and inspect commit metadata and changed files
+- Select a consecutive commit range with Shift-click and review its aggregate file list and diff
+- Group history by date and show author initials, references, relative time, short SHA, changed files, and the selected file diff in one workspace
+- Switch between true unified and paired side-by-side diff rendering
+- Open a dedicated branch-review window with file-tree navigation, viewed progress, commit lists, and file-scoped unified or side-by-side diffs
+- Undo the latest unpushed commit, amend a message, revert, cherry-pick, or reset in soft, mixed, keep, or hard mode
+- Filter working-tree files by name and by staged, working, untracked, or conflict state
+- Resolve conflicts by choosing ours/theirs, opening the file for manual edits, and marking it resolved
+
+### Branches and synchronization
+
+- Create, switch, rename, publish, and delete branches
+- Create a branch from any commit or tag
+- Fetch one or all remotes with pruning and tags
+- Pull with merge, rebase, or fast-forward-only mode
+- Push normally or with `--force-with-lease`
+- Show upstream, ahead, and behind state
+- Detect the primary remote, browser URL, and default branch
+- Fetch and merge or rebase the latest default branch into the current branch
+- Merge normally, with `--no-ff`, or as a squash
+- Rebase and continue or abort merge/rebase/cherry-pick/revert operations
+- Display active repository operations and conflicts in the main UI
+
+### Repository tools
+
+- Create, apply, pop, and drop multiple stashes
+- Create annotated or lightweight tags, push tags, and delete local tags
+- Add, edit, fetch, and remove remotes
+- Create, open, move, remove, and prune worktrees
+- Update submodules recursively
+- Pull Git LFS objects when Git LFS is installed
+- Preview the current branch against the default branch before opening a pull request
+- List and create GitHub pull requests, summarize checks, open pull requests in a browser, check out their branches, and re-run failed checks when GitHub CLI is installed and authenticated
+- Create GitHub issues without leaving the application when GitHub CLI is installed and authenticated
+
+### Application behavior
+
+- Native GTK folder picker bridged directly into the webview
+- Dark, light, and system themes
+- Configurable editor, terminal, diff style, line wrapping, whitespace behavior, and safety confirmations
+- Expanded keyboard shortcuts, searchable command palette, and persistent server-backed preferences
+- Best-effort live refresh while the app is focused, without relying on browser local storage
+- Guided stale `index.lock` recovery with active-process detection and safe retry
+- Backend operation serialization and duplicate-submit protection for repository-changing actions
+- Loopback-only HTTP listener on a random port
+- Per-launch 256-bit session secret, strict cookie, mutation token, CSP, body limits, command timeouts, and bounded Git output
+- No shell-composed Git commands; all Git arguments are passed directly to `exec.Command`
+
+## Requirements
+
+- Ubuntu 22.04 or newer (Ubuntu 24.04 recommended)
+- Go 1.22 or newer
+- Git 2.23 or newer (`git switch` is used)
+- GTK 3 development headers
+- WebKitGTK 4.1 development headers
+- `pkg-config` and a C compiler
+
+Optional:
+
+- `gh` for GitHub pull-request integration
+- Git LFS for repositories using LFS
+- VS Code, VSCodium, or another configured editor
+
+Install build dependencies on Ubuntu:
+
+```bash
+./scripts/install-deps-ubuntu.sh
+```
+
+Or install them manually:
+
+```bash
+sudo apt update
+sudo apt install git golang-go build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+```
+
+## Build and run
+
+```bash
+make test
+make build
+./bin/gitdesk
+```
+
+`bin/gitdesk` is the supported launcher. It is a statically linked Go bootstrap that starts the WebKit-enabled Go binary at `bin/gitdesk-native` after removing inherited Snap Core20 loader variables. Being static is important: it lets the bootstrap run even when `LD_LIBRARY_PATH` points at an incompatible Snap glibc. This prevents errors such as `libpthread.so.0: undefined symbol: __libc_pthread_init, version GLIBC_PRIVATE` when GitDesk is started from a terminal or editor installed as a Snap. The bootstrap preserves the display, Wayland/X11, D-Bus, user, and desktop-session variables needed by WebKitGTK.
+
+The Makefile places Go's temporary build files under `.tmp/go-build`. This also supports Ubuntu systems where `/tmp` is mounted with the `noexec` security option; otherwise `go test` can fail with `fork/exec /tmp/go-build...: permission denied` even when compilation succeeds. Native build and test commands also remove inherited foreign GTK/glibc loader paths.
+
+Install system-wide:
+
+```bash
+sudo make install
+```
+
+The app will then appear in Ubuntu's application launcher. The default prefix is `/usr/local`; override it with `PREFIX=/another/path`.
+
+### Headless development mode
+
+The production build uses WebKitGTK. A server-only build is available for API/front-end development or CI machines without GTK:
+
+```bash
+make headless
+./bin/gitdesk-headless
+```
+
+Headless mode prints its authenticated loopback URL. It is a development mode, not the normal desktop experience. Run the CI-friendly validation target without GTK/WebKitGTK development headers with:
+
+```bash
+make test-headless
+```
+
+For the optional real-browser staging regression, install Chromium and the
+Python Playwright package, then run:
+
+```bash
+make test-ui
+```
+
+## Project structure
+
+```text
+cmd/gitdesk/                 Native application entry point
+cmd/gitdesk-launcher/        Static environment-cleaning bootstrap
+internal/app/                Loopback server, API, actions, embedded web assets
+internal/gitx/               Git runner, parsers, and repository models
+internal/store/              Atomic user-preference and recent-repository store
+internal/webview/            Native WebKitGTK window and folder-picker bridge
+packaging/                   Desktop launcher and application icon
+scripts/                     Dependency installer and release packager
+tests/                       End-to-end smoke test
+```
+
+## Security model
+
+GitDesk is a local desktop application, not a remotely hosted web service.
+
+- The server binds specifically to `127.0.0.1` on an OS-assigned port.
+- Every launch generates a random secret. The initial webview navigation exchanges it for a strict, HTTP-only session cookie.
+- Every state-changing request must also send the secret in `X-GitDesk-Token`.
+- A restrictive Content Security Policy prevents third-party scripts, frames,
+  plugins, and remote connections. Inline styles are allowed only because the
+  desktop UI calculates popover positions and avatar colors at runtime.
+- Git commands are selected from a fixed backend action list and are executed without a shell.
+- Repository-relative file operations reject absolute paths and traversal.
+- Git commands time out and their output is bounded.
+- GitDesk never blindly deletes `index.lock`: automatic recovery requires Linux
+  process inspection, no active Git process, a minimum lock age, two independent
+  checks, and confirmation that the lock file did not change between checks.
+- Discarded untracked files are moved to the user's Trash. Hard reset, branch force deletion, tag deletion, remote deletion, stash dropping, and worktree removal require explicit UI actions.
+
+For a production release, perform threat modelling for your distribution environment, sign packages, generate an SBOM, scan dependencies, and test against the exact Ubuntu versions you support.
+
+## GitHub collaboration boundary
+
+Core Git is fully local and works with any Git hosting provider. GitHub-specific
+collaboration is intentionally delegated to the official `gh` executable so
+GitDesk never stores GitHub tokens itself. Install `gh`, run `gh auth login`,
+and reopen GitDesk to enable the account repository browser, pull-request
+listing and checks, pull-request creation, checkout, and issue creation.
+
+Issue discussions, pull-request review comments, repository administration, Actions workflow authoring, releases, Projects, and organization management are GitHub website features rather than Git features. They are outside the scope of a local Git command helper.
+
+## Release packaging
+
+Create a binary tarball after building:
+
+```bash
+make package
+```
+
+The archive is placed in `dist/`. For wider distribution, package the static launcher, native WebKit binary, and desktop files as `.deb`, AppImage, Snap, or Flatpak and declare WebKitGTK/GTK dependencies according to that format.
+
+## License
+
+This project is MIT licensed, which permits private and commercial production use. See [LICENSE](LICENSE).

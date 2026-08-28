@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="gitdesk-token" content="__GITDESK_TOKEN__" />
+    <title>GitDesk</title>
+    <link rel="stylesheet" href="/assets/app.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="app-header">
+        <div class="brand" aria-label="GitDesk">
+          <span class="brand-mark"><i></i><i></i><i></i></span
+          ><span class="brand-copy"><strong>GitDesk</strong><small>Desktop</small></span>
+        </div>
+        <nav class="menu-bar" aria-label="Application menu">
+          <button class="menu-trigger" data-menu="file">File</button>
+          <button class="menu-trigger" data-menu="edit">Edit</button>
+          <button class="menu-trigger" data-menu="view">View</button>
+          <button class="menu-trigger" data-menu="repository">
+            Repository
+          </button>
+          <button class="menu-trigger" data-menu="branch">Branch</button>
+          <button class="menu-trigger" data-menu="help">Help</button>
+        </nav>
+        <div class="window-title" id="windowTitle">No repository selected</div>
+        <div class="header-actions">
+          <button
+            class="header-link hidden"
+            id="openRemoteButton"
+            data-command="open-remote"
+            title="Open repository on its hosting service"
+          >
+            <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-external-link"></use></svg>
+            <span id="openRemoteLabel">View remote</span>
+          </button>
+          <button
+            class="account-pill"
+            id="accountPill"
+            data-command="github-account"
+            title="GitHub CLI account"
+          >
+            <span class="account-avatar" id="accountAvatar">GH</span>
+            <span class="account-copy"><strong id="accountName">Local Git</strong><small id="accountMeta">GitHub not connected</small></span>
+          </button>
+          <button
+            class="command-button"
+            data-command="palette"
+            title="Command palette (Ctrl+K)"
+            aria-label="Command palette"
+          >
+            <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-search"></use></svg>
+            <span>Search commands</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+        </div>
+      </header>
+
+      <div class="repository-bar" id="repositoryBar">
+        <button
+          class="selector repository-selector"
+          data-command="repository-picker"
+        >
+          <svg class="icon selector-icon" aria-hidden="true"><use href="/assets/icons.svg#icon-repository"></use></svg>
+          <span class="selector-text"
+            ><small>Current repository</small
+            ><strong id="repositoryName">Choose a repository</strong></span
+          ><span class="chevron"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-down"></use></svg></span>
+        </button>
+        <button
+          class="selector worktree-selector hidden"
+          id="worktreeSelector"
+          data-command="worktrees"
+        >
+          <svg class="icon selector-icon" aria-hidden="true"><use href="/assets/icons.svg#icon-tree"></use></svg>
+          <span class="selector-text"
+            ><small>Worktree</small
+            ><strong id="worktreeName">Main worktree</strong></span
+          ><span class="chevron"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-down"></use></svg></span>
+        </button>
+        <button
+          class="selector branch-selector"
+          data-command="branch-picker"
+          disabled
+        >
+          <svg class="icon selector-icon" aria-hidden="true"><use href="/assets/icons.svg#icon-git-branch"></use></svg>
+          <span class="selector-text"
+            ><small>Current branch</small
+            ><strong id="branchName">—</strong></span
+          ><span class="chevron"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-down"></use></svg></span>
+        </button>
+        <button
+          class="selector sync-button"
+          id="syncButton"
+          data-command="sync"
+          disabled
+        >
+          <svg class="icon selector-icon" aria-hidden="true"><use href="/assets/icons.svg#icon-refresh-cw"></use></svg>
+          <span class="selector-text">
+            <strong id="syncLabel">Fetch origin</strong>
+            <small id="syncMeta">Check for remote commits</small>
+          </span>
+          <span class="sync-summary hidden" id="syncSummary">
+            <span id="behindCount"></span><span id="aheadCount"></span>
+          </span>
+        </button>
+        <div class="repository-actions">
+          <button
+            class="toolbar-button hidden"
+            id="updateDefaultButton"
+            data-command="update-default"
+            title="Bring changes from the default branch into the current branch"
+          >
+            <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-git-merge"></use></svg>
+            <span id="updateDefaultLabel">Update from main</span>
+          </button>
+          <button
+            class="toolbar-button hidden"
+            id="createPullRequestButton"
+            data-command="preview-pr"
+          >
+            <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-git-pull-request"></use></svg>
+            Preview pull request
+          </button>
+          <button
+            class="toolbar-icon"
+            data-command="refresh"
+            title="Refresh repository (F5)"
+            aria-label="Refresh repository"
+          >
+            <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-refresh-cw"></use></svg>
+          </button>
+          <button
+            class="toolbar-icon"
+            data-command="repository-tools"
+            title="Repository tools"
+            aria-label="Repository tools"
+          >
+            <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-more-horizontal"></use></svg>
+          </button>
+        </div>
+      </div>
+
+      <main class="workspace" id="workspace">
+        <section class="welcome" id="welcome">
+          <div class="welcome-card">
+            <div class="welcome-logo">
+              <span class="brand-mark large"><i></i><i></i><i></i></span>
+            </div>
+            <p class="eyebrow">GITDESK 0.5 · VISUAL GIT FOR UBUNTU</p>
+            <h1>Ship changes with confidence.</h1>
+            <p class="welcome-copy">
+              Review every line, keep branches synchronized, resolve conflicts,
+              and collaborate on GitHub without leaving a native Linux app.
+            </p>
+            <div class="welcome-actions">
+              <button
+                class="primary-button large"
+                data-command="open-repository"
+              >
+                Open repository
+              </button>
+              <button
+                class="secondary-button large"
+                data-command="clone-repository"
+              >
+                Clone repository
+              </button>
+              <button
+                class="secondary-button large"
+                data-command="create-repository"
+              >
+                Create repository
+              </button>
+            </div>
+            <div class="welcome-capabilities" aria-label="Capabilities">
+              <span><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-check-circle"></use></svg> Partial commits</span>
+              <span><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-check-circle"></use></svg> Branch & history tools</span>
+              <span><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-check-circle"></use></svg> Pull requests & checks</span>
+              <span><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-check-circle"></use></svg> Live working-tree updates</span>
+            </div>
+            <button class="github-connect-card" id="welcomeGitHubCard" data-command="github-account">
+              <span class="account-avatar">GH</span>
+              <span><strong id="welcomeGitHubTitle">Connect GitHub CLI</strong><small id="welcomeGitHubMeta">Clone your repositories and work with pull requests.</small></span>
+              <span class="chevron"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-right"></use></svg></span>
+            </button>
+            <div class="recent-block hidden" id="recentBlock">
+              <h2>Recent repositories</h2>
+              <div id="recentList" class="recent-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="main-view hidden" id="mainView">
+          <aside class="sidebar">
+            <div class="tabs" role="tablist">
+              <button class="tab active" role="tab" data-tab="changes" data-changes-menu>
+                <span>Changes</span><b id="changeCount">0</b>
+              </button>
+              <button class="tab" role="tab" data-tab="history">
+                <span>History</span>
+              </button>
+            </div>
+
+            <div class="tab-panel changes-panel" id="changesPanel">
+              <div class="operation-banner hidden" id="operationBanner">
+                <span><b id="operationName"></b> in progress <small id="operationMeta"></small></span>
+                <div>
+                  <button data-command="operation-continue">Continue</button
+                  ><button data-command="operation-abort">Abort</button>
+                </div>
+              </div>
+              <button class="compare-strip" data-command="compare">
+                <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-arrow-left-right"></use></svg>
+                <span>Compare this branch</span>
+                <span class="chevron"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-right"></use></svg></span>
+              </button>
+              <div class="changes-overview" id="changesOverview">
+                <button class="overview-chip active" data-file-scope="all"><b id="overviewAll">0</b><span>All</span></button>
+                <button class="overview-chip" data-file-scope="staged"><b id="overviewStaged">0</b><span>Staged</span></button>
+                <button class="overview-chip" data-file-scope="unstaged"><b id="overviewUnstaged">0</b><span>Working</span></button>
+                <button class="overview-chip conflict hidden" id="overviewConflictChip" data-file-scope="conflicted"><b id="overviewConflicts">0</b><span>Conflicts</span></button>
+              </div>
+              <div class="file-search">
+                <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-search"></use></svg>
+                <input id="fileFilter" placeholder="Filter changed files" autocomplete="off" />
+                <button class="clear-filter icon-button hidden" id="clearFileFilter" aria-label="Clear file filter"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-x"></use></svg></button>
+              </div>
+              <div class="file-toolbar" data-changes-menu>
+                <button
+                  type="button"
+                  class="check-row bulk-stage-toggle stage-toggle stage-none"
+                  id="toggleAll"
+                  role="checkbox"
+                  aria-checked="false"
+                  aria-label="Stage all visible files"
+                  title="Stage all visible files"
+                ><span class="stage-toggle-box" aria-hidden="true"></span><span
+                    id="fileSummary"
+                    >0 changed files</span
+                  ></button
+                ><button class="tiny-button button-with-icon" data-command="stash"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-archive"></use></svg><span>Stash</span></button>
+              </div>
+              <div class="file-list" id="fileList"></div>
+              <form class="commit-box" id="commitForm">
+                <div class="commit-heading">
+                  <span class="avatar" id="commitAvatar">G</span
+                  ><label for="commitSummary">Commit changes</label>
+                  <span class="commit-stage-count" id="commitStageCount" aria-live="polite"
+                    >Nothing staged</span
+                  ><button
+                    type="button"
+                    class="tiny-button"
+                    data-command="commit-options"
+                  >
+                    Options
+                  </button>
+                </div>
+                <input
+                  id="commitSummary"
+                  maxlength="200"
+                  placeholder="Summary (required)"
+                  autocomplete="off"
+                />
+                <textarea
+                  id="commitDescription"
+                  rows="3"
+                  placeholder="Description"
+                ></textarea>
+                <div id="commitOptions" class="commit-options hidden">
+                  <label
+                    ><input type="checkbox" id="commitAmend" /> Amend last
+                    commit</label
+                  >
+                  <label
+                    ><input type="checkbox" id="commitSign" /> Sign
+                    commit</label
+                  >
+                  <label
+                    ><input type="checkbox" id="commitBypass" /> Bypass
+                    hooks</label
+                  >
+                  <input
+                    id="commitCoauthors"
+                    placeholder="Co-authors: Name &lt;email&gt;, …"
+                  />
+                </div>
+                <button
+                  class="commit-button"
+                  id="commitButton"
+                  type="submit"
+                  disabled
+                >
+                  Commit to <span id="commitBranch">branch</span>
+                </button>
+              </form>
+            </div>
+
+            <div class="tab-panel history-panel hidden" id="historyPanel">
+              <div class="history-search">
+                <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-search"></use></svg>
+                <input id="historySearch" placeholder="Filter history" /><button
+                  class="secondary-button hidden"
+                  id="undoCommitButton"
+                  data-command="undo-commit"
+                  title="Move the latest unpushed commit back to Changes"
+                >Undo commit</button><button
+                  class="icon-button refresh-button"
+                  data-command="refresh-history"
+                  title="Refresh history"
+                  aria-label="Refresh history"
+                >
+                  <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-refresh-cw"></use></svg>
+                </button>
+              </div>
+              <button class="history-compare-strip" data-command="compare">
+                <svg class="icon selector-icon" aria-hidden="true"><use href="/assets/icons.svg#icon-git-branch"></use></svg>
+                <span><strong id="historyBranchLabel">Current branch</strong><small>Shift-click to select a consecutive range</small></span>
+                <span class="chevron"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-right"></use></svg></span>
+              </button>
+              <div class="history-list" id="historyList"></div>
+              <button class="load-more" id="historyMore">
+                Load older commits
+              </button>
+            </div>
+          </aside>
+          <div class="pane-resizer sidebar-resizer" data-resizer="sidebar" role="separator" aria-label="Resize repository sidebar" aria-orientation="vertical" tabindex="0"></div>
+
+          <section class="content-pane">
+            <div class="content-toolbar">
+              <div class="content-title">
+                <span id="contentKind" class="status-dot modified"></span
+                ><strong id="contentTitle">Select a file</strong
+                ><small id="contentSubtitle"></small>
+              </div>
+              <div class="content-actions">
+                <span class="diff-stats" id="diffStats"></span>
+                <button class="tiny-button button-with-icon hidden" id="openFileButton" data-command="open-selected-file"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-code"></use></svg><span>Open in editor</span></button>
+                <button class="tiny-button button-with-icon hidden" id="revealFileButton" data-command="reveal-selected-file"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-folder-open"></use></svg><span>Reveal</span></button>
+                <button
+                  class="tiny-button button-with-icon hidden"
+                  id="stageModeButton"
+                  data-command="toggle-diff-stage"
+                >
+                  <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-git-commit"></use></svg><span>Working tree</span>
+                </button>
+                <button
+                  class="tiny-button wrap-toggle"
+                  id="wrapDiffButton"
+                  data-command="toggle-wrap"
+                  title="Wrap long diff lines"
+                  aria-pressed="true"
+                >
+                  <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-wrap-text"></use></svg><span>Wrap</span>
+                </button>
+                <div class="view-switch" aria-label="Diff layout">
+                  <button
+                    id="unifiedMode"
+                    data-diff-layout="unified"
+                    title="Unified diff"
+                  >
+                    <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-rows-3"></use></svg><span>Unified</span>
+                  </button>
+                  <button
+                    id="splitMode"
+                    data-diff-layout="split"
+                    title="Split diff"
+                  >
+                    <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-columns-2"></use></svg><span>Split</span>
+                  </button>
+                </div>
+                <button
+                  class="icon-button hidden"
+                  id="toggleCommitPaneButton"
+                  data-command="toggle-commit-pane"
+                  title="Hide commit details"
+                  aria-label="Hide commit details"
+                  aria-pressed="false"
+                >
+                  <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-panel-left-close"></use></svg>
+                </button>
+                <button
+                  class="icon-button"
+                  data-command="diff-settings"
+                  title="Diff settings"
+                  aria-label="Diff settings"
+                >
+                  <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-settings"></use></svg>
+                </button>
+              </div>
+            </div>
+            <div class="line-stage-bar hidden" id="lineStageBar">
+              <div class="line-stage-copy">
+                <svg class="icon line-stage-icon" aria-hidden="true"><use href="/assets/icons.svg#icon-pointer"></use></svg>
+                <span><strong>Partial staging</strong><small id="lineStageHint">Select individual changed lines or an entire hunk.</small></span>
+              </div>
+              <div class="line-stage-actions">
+                <button class="tiny-button button-with-icon" data-command="select-all-lines"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-square-check"></use></svg><span>Select all</span></button>
+                <button class="tiny-button button-with-icon" data-command="clear-selected-lines"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-x-circle"></use></svg><span>Clear</span></button>
+                <button class="primary-button button-with-icon" id="partialStageButton" data-command="apply-selected-lines" disabled><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-git-commit"></use></svg><span>Stage selected lines</span></button>
+              </div>
+            </div>
+            <div class="conflict-toolbar hidden" id="conflictToolbar">
+              <div>
+                <svg class="icon conflict-icon" aria-hidden="true"><use href="/assets/icons.svg#icon-alert-triangle"></use></svg>
+                <span><strong>This file has merge conflicts</strong><small>Choose a side, edit if needed, then mark the file resolved.</small></span>
+              </div>
+              <div class="conflict-actions">
+                <button class="secondary-button" data-command="conflict-ours">Use ours</button>
+                <button class="secondary-button" data-command="conflict-theirs">Use theirs</button>
+                <button class="primary-button" data-command="conflict-resolved">Mark resolved</button>
+              </div>
+            </div>
+            <div class="empty-content" id="emptyContent">
+              <div class="empty-illustration">
+                <span></span><span></span><span></span>
+              </div>
+              <h2>Choose a changed file or commit</h2>
+              <p>Its changes will appear here.</p>
+            </div>
+            <div class="diff-view hidden" id="diffView"></div>
+            <div class="commit-detail hidden" id="commitDetail"></div>
+          </section>
+        </section>
+      </main>
+
+      <footer class="status-bar">
+        <span class="status-state"><i id="statusIndicator"></i><span id="statusMessage">Ready</span></span>
+        <span class="status-repository hidden" id="statusRepository"><svg class="icon icon-xs" aria-hidden="true"><use href="/assets/icons.svg#icon-git-branch"></use></svg><span id="statusBranch"></span><span id="statusCounts"></span></span>
+        <span class="status-spacer"></span
+        ><button class="button-with-icon" data-command="open-terminal"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-terminal"></use></svg><span>Terminal</span></button
+        ><button class="button-with-icon" data-command="open-editor"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-code"></use></svg><span>Editor</span></button
+        ><span id="appVersion">GitDesk</span>
+      </footer>
+    </div>
+
+    <div class="popover hidden" id="popover"></div>
+    <div class="modal-layer hidden" id="modalLayer" role="presentation">
+      <div
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modalTitle"
+      >
+        <header>
+          <div>
+            <p class="eyebrow" id="modalEyebrow">GITDESK</p>
+            <h2 id="modalTitle">Dialog</h2>
+          </div>
+          <button
+            class="icon-button"
+            data-command="close-modal"
+            aria-label="Close"
+          >
+            <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-x"></use></svg>
+          </button>
+        </header>
+        <div class="modal-body" id="modalBody"></div>
+        <footer id="modalFooter"></footer>
+      </div>
+    </div>
+
+    <div class="drawer-layer hidden" id="drawerLayer">
+      <div class="drawer-backdrop" data-command="close-drawer"></div>
+      <aside class="drawer">
+        <header>
+          <div>
+            <p class="eyebrow">REPOSITORY TOOLS</p>
+            <h2>Operations</h2>
+          </div>
+          <button class="icon-button" data-command="close-drawer" aria-label="Close repository tools" title="Close"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-x"></use></svg></button>
+        </header>
+        <div class="drawer-tabs" id="drawerTabs"></div>
+        <div class="drawer-content" id="drawerContent"></div>
+      </aside>
+    </div>
+
+    <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+    <script src="/assets/app.js" defer></script>
+  </body>
+</html>
