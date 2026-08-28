@@ -1607,7 +1607,7 @@ async function perform(
   name,
   values = {},
   success = "Operation completed",
-  { refreshState = true, notify = true } = {},
+  { refreshState = true, refreshHistory = false, notify = true } = {},
 ) {
   if (state.busy) {
     toast("GitDesk is busy", "Wait for the current operation to finish, then try again.", "error");
@@ -1627,6 +1627,7 @@ async function perform(
         : false;
       if (!appliedFastStatus) await refresh({ quiet: true });
     }
+    if (refreshHistory) await loadHistory(true);
     if (
       refreshState &&
       state.drawer &&
@@ -1636,7 +1637,7 @@ async function perform(
     return true;
   } catch (error) {
     const handled = await handleGitOperationError(error, () =>
-      perform(name, values, success, { refreshState, notify }),
+      perform(name, values, success, { refreshState, refreshHistory, notify }),
     );
     if (!handled) toast("Git operation failed", error.message, "error");
     return false;
@@ -2513,7 +2514,8 @@ const commands = {
       { mode: state.app.preferences.defaultPullRebase ? "rebase" : "" },
       "Pull completed",
     ),
-  push: () => perform("push", {}, "Push completed"),
+  push: () =>
+    perform("push", {}, "Push completed", { refreshHistory: true }),
   sync: async () => {
     const r = state.app.repository;
     if (!r.remotes.length)
@@ -2528,6 +2530,7 @@ const commands = {
             : r.remotes[0].name,
         },
         "Branch published",
+        { refreshHistory: true },
       );
     if (r.behind)
       return perform(
@@ -2535,7 +2538,8 @@ const commands = {
         { mode: state.app.preferences.defaultPullRebase ? "rebase" : "" },
         "Pull completed",
       );
-    if (r.ahead) return perform("push", {}, "Push completed");
+    if (r.ahead)
+      return perform("push", {}, "Push completed", { refreshHistory: true });
     return perform("fetch", {}, "Fetch completed");
   },
   "operation-continue": () =>
@@ -2665,6 +2669,7 @@ const commands = {
             "branch-publish",
             { ref: repo.branch, remote: repo.remoteName || repo.remotes[0]?.name || "origin" },
             "Branch published",
+            { refreshHistory: true },
           );
           if (!published) return false;
         }
