@@ -28,6 +28,9 @@ func TestParseStatus(t *testing.T) {
 	if state.Branch != "feature/ui" || state.Upstream != "origin/feature/ui" || state.Ahead != 2 || state.Behind != 1 {
 		t.Fatalf("unexpected branch state: %+v", state)
 	}
+	if state.UpstreamGone {
+		t.Fatalf("existing upstream reported as gone: %+v", state)
+	}
 	if len(state.Files) != 5 {
 		t.Fatalf("expected 5 files, got %d: %+v", len(state.Files), state.Files)
 	}
@@ -42,6 +45,17 @@ func TestParseStatus(t *testing.T) {
 	}
 	if state.Files[4].Path != "untracked file.txt" || state.Files[4].Kind != "untracked" {
 		t.Fatalf("unexpected untracked file: %+v", state.Files[4])
+	}
+}
+
+func TestParseStatusMarksMissingUpstream(t *testing.T) {
+	raw := "# branch.oid abcdef0123456789\x00" +
+		"# branch.head main\x00" +
+		"# branch.upstream origin/main\x00"
+	state := RepositoryState{}
+	parseStatus(raw, &state)
+	if !state.UpstreamGone {
+		t.Fatalf("missing upstream was not detected: %+v", state)
 	}
 }
 

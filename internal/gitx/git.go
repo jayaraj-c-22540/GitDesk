@@ -175,6 +175,7 @@ type RepositoryState struct {
 	Branch         string         `json:"branch"`
 	Head           string         `json:"head"`
 	Upstream       string         `json:"upstream,omitempty"`
+	UpstreamGone   bool           `json:"upstreamGone"`
 	DefaultBranch  string         `json:"defaultBranch,omitempty"`
 	RemoteName     string         `json:"remoteName,omitempty"`
 	RemoteURL      string         `json:"remoteUrl,omitempty"`
@@ -298,6 +299,7 @@ func (r Runner) Fingerprint() (string, error) {
 
 func parseStatus(raw string, state *RepositoryState) {
 	parts := strings.Split(raw, "\x00")
+	hasBranchAB := false
 	for i := 0; i < len(parts); i++ {
 		line := parts[i]
 		if line == "" {
@@ -314,6 +316,7 @@ func parseStatus(raw string, state *RepositoryState) {
 				case "branch.upstream":
 					state.Upstream = fields[2]
 				case "branch.ab":
+					hasBranchAB = true
 					state.Ahead, _ = strconv.Atoi(strings.TrimPrefix(fields[2], "+"))
 					state.Behind, _ = strconv.Atoi(strings.TrimPrefix(fields[3], "-"))
 				}
@@ -376,6 +379,11 @@ func parseStatus(raw string, state *RepositoryState) {
 			state.Files = append(state.Files, item)
 		}
 	}
+	// Porcelain v2 still prints branch.upstream when the configured tracking
+	// ref has been deleted, but omits branch.ab because there is no commit to
+	// compare against. Preserve that distinction so the UI can offer to
+	// publish the branch instead of incorrectly reporting it as up to date.
+	state.UpstreamGone = state.Upstream != "" && !hasBranchAB
 }
 
 func statusKind(index, worktree string) string {

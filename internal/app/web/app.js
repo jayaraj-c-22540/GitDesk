@@ -584,9 +584,11 @@ function updateSyncButton(repo) {
   let label = "Fetch origin";
   let meta = "Check for remote commits";
   if (!repo.remotes?.length) label = "Publish repository";
-  else if (!repo.upstream) {
+  else if (!repo.upstream || repo.upstreamGone) {
     label = "Publish branch";
-    meta = `Create ${repo.branch} on ${repo.remotes[0]?.name || "remote"}`;
+    meta = repo.upstreamGone
+      ? `Recreate ${repo.upstream}`
+      : `Create ${repo.branch} on ${repo.remotes[0]?.name || "remote"}`;
   } else if (repo.behind) {
     label = `Pull ${repo.behind} commit${repo.behind === 1 ? "" : "s"}`;
     meta = `Update from ${repo.upstream}`;
@@ -2516,10 +2518,15 @@ const commands = {
     const r = state.app.repository;
     if (!r.remotes.length)
       return toast("Add a remote first", "Use Operations → Remotes.", "error");
-    if (!r.upstream)
+    if (!r.upstream || r.upstreamGone)
       return perform(
         "branch-publish",
-        { ref: r.branch, remote: r.remotes[0].name },
+        {
+          ref: r.branch,
+          remote: r.upstreamGone
+            ? r.upstream.split("/")[0]
+            : r.remotes[0].name,
+        },
         "Branch published",
       );
     if (r.behind)
