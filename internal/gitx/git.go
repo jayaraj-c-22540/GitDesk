@@ -995,6 +995,17 @@ func parseComparisonNumStat(out string) map[string]comparisonNumStat {
 	return stats
 }
 
+func withDiffContext(args []string, contextLines ...int) []string {
+	if len(contextLines) == 0 {
+		return args
+	}
+	count := contextLines[0]
+	if count < 0 {
+		count = 3
+	}
+	return append(args, "--unified="+strconv.Itoa(min(count, 999999)))
+}
+
 func (r Runner) CompareDiff(base, head, path string, whitespace bool, contextLines int) (string, error) {
 	if err := ValidateRef(base); err != nil {
 		return "", err
@@ -1007,13 +1018,7 @@ func (r Runner) CompareDiff(base, head, path string, whitespace bool, contextLin
 			return "", err
 		}
 	}
-	if contextLines < 0 {
-		contextLines = 3
-	}
-	if contextLines > 999999 {
-		contextLines = 999999
-	}
-	args := []string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff", "--unified=" + strconv.Itoa(contextLines)}
+	args := withDiffContext([]string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}, contextLines)
 	if whitespace {
 		args = append(args, "--ignore-all-space")
 	}
@@ -1075,7 +1080,7 @@ func (r Runner) History(limit, skip int, query, branch string) ([]Commit, error)
 	return items, nil
 }
 
-func (r Runner) Diff(path, commit string, staged, whitespace bool) (string, error) {
+func (r Runner) Diff(path, commit string, staged, whitespace bool, contextLines ...int) (string, error) {
 	if path != "" {
 		if err := ValidatePath(path); err != nil {
 			return "", err
@@ -1085,7 +1090,7 @@ func (r Runner) Diff(path, commit string, staged, whitespace bool) (string, erro
 		if err := ValidateRef(commit); err != nil {
 			return "", err
 		}
-		args := []string{"show", "--format=", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}
+		args := withDiffContext([]string{"show", "--format=", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}, contextLines...)
 		if whitespace {
 			args = append(args, "--ignore-all-space")
 		}
@@ -1097,10 +1102,10 @@ func (r Runner) Diff(path, commit string, staged, whitespace bool) (string, erro
 	}
 	if path != "" && !staged {
 		if _, err := r.Run("ls-files", "--error-unmatch", "--", path); err != nil {
-			return r.diffFromEmpty(path, whitespace)
+			return r.diffFromEmpty(path, whitespace, contextLines...)
 		}
 	}
-	args := []string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}
+	args := withDiffContext([]string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}, contextLines...)
 	if whitespace {
 		args = append(args, "--ignore-all-space")
 	}
@@ -1129,7 +1134,7 @@ func (r Runner) rangeBase(first string) (string, error) {
 
 // RangeDiff returns the aggregate diff introduced by a consecutive commit
 // range, inclusive of both endpoints.
-func (r Runner) RangeDiff(first, last, path string, whitespace bool) (string, error) {
+func (r Runner) RangeDiff(first, last, path string, whitespace bool, contextLines ...int) (string, error) {
 	if err := ValidateRef(last); err != nil {
 		return "", err
 	}
@@ -1142,7 +1147,7 @@ func (r Runner) RangeDiff(first, last, path string, whitespace bool) (string, er
 	if err != nil {
 		return "", err
 	}
-	args := []string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}
+	args := withDiffContext([]string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}, contextLines...)
 	if whitespace {
 		args = append(args, "--ignore-all-space")
 	}

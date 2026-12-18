@@ -16,11 +16,11 @@ type WorkingDiffReview struct {
 	Whitespace  bool   `json:"whitespace"`
 }
 
-func (r Runner) diffFromEmpty(path string, whitespace bool) (string, error) {
+func (r Runner) diffFromEmpty(path string, whitespace bool, contextLines ...int) (string, error) {
 	if _, err := os.Lstat(filepath.Join(r.Dir, path)); err != nil {
 		return "", err
 	}
-	args := []string{"diff", "--no-index", "--no-ext-diff", "--no-color"}
+	args := withDiffContext([]string{"diff", "--no-index", "--no-ext-diff", "--no-color"}, contextLines...)
 	if whitespace {
 		args = append(args, "--ignore-all-space")
 	}
@@ -36,7 +36,7 @@ func (r Runner) diffFromEmpty(path string, whitespace bool) (string, error) {
 // ReviewDiff keeps the working-file review separate from the two patches used
 // to change the index. A checkbox must never apply a HEAD-based patch to an
 // already-partially-staged index.
-func (r Runner) ReviewDiff(path string, whitespace bool) (WorkingDiffReview, error) {
+func (r Runner) ReviewDiff(path string, whitespace bool, contextLines ...int) (WorkingDiffReview, error) {
 	var result WorkingDiffReview
 	if err := ValidatePath(path); err != nil {
 		return result, err
@@ -64,10 +64,10 @@ func (r Runner) ReviewDiff(path string, whitespace bool) (WorkingDiffReview, err
 			if missingWorking {
 				return
 			}
-			result.Diff, fullErr = r.diffFromEmpty(path, whitespace)
+			result.Diff, fullErr = r.diffFromEmpty(path, whitespace, contextLines...)
 			return
 		}
-		args := []string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}
+		args := withDiffContext([]string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}, contextLines...)
 		if whitespace {
 			args = append(args, "--ignore-all-space")
 		}
@@ -76,11 +76,11 @@ func (r Runner) ReviewDiff(path string, whitespace bool) (WorkingDiffReview, err
 	}()
 	go func() {
 		defer wg.Done()
-		result.StagedDiff, stagedErr = r.Diff(path, "", true, whitespace)
+		result.StagedDiff, stagedErr = r.Diff(path, "", true, whitespace, contextLines...)
 	}()
 	go func() {
 		defer wg.Done()
-		result.WorkingDiff, workingErr = r.Diff(path, "", false, whitespace)
+		result.WorkingDiff, workingErr = r.Diff(path, "", false, whitespace, contextLines...)
 	}()
 	wg.Wait()
 	for _, err := range []error{fullErr, stagedErr, workingErr} {
@@ -100,14 +100,14 @@ func (r Runner) ReviewDiff(path string, whitespace bool) (WorkingDiffReview, err
 	return result, nil
 }
 
-func (r Runner) StashDiff(ref, path string) (string, error) {
+func (r Runner) StashDiff(ref, path string, contextLines ...int) (string, error) {
 	if err := ValidateRef(ref); err != nil {
 		return "", err
 	}
 	if err := ValidatePath(path); err != nil {
 		return "", err
 	}
-	args := []string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}
+	args := withDiffContext([]string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}, contextLines...)
 	out, err := r.runDiff(append(args, ref+"^1", ref, "--", path)...)
 	if err != nil || strings.TrimSpace(out) != "" {
 		return out, err

@@ -16,6 +16,7 @@ const state = {
   selectedBranchStashFile: null,
   currentDiff: "",
   currentDiffTarget: "diffView",
+  diffContext: "3",
   currentParsedDiff: null,
   workingReview: null,
   diffStagingWarning: "",
@@ -968,7 +969,7 @@ async function showBranchStashFile(ref, path) {
 function readStashDiff(ref, path, auto) {
   return api("/api/action", {
     method: "POST",
-    body: { name: auto ? "branch-stash-file-preview" : "stash-file-preview", ref, path },
+    body: { name: auto ? "branch-stash-file-preview" : "stash-file-preview", ref, path, options: { context: state.diffContext } },
   });
 }
 
@@ -1279,7 +1280,7 @@ async function loadDiff(file, quiet = false, renderFileList = true) {
   state.selectedFile = selected;
   if (renderFileList) renderFiles(state.app.repository.files, true);
   const target = $("#diffView");
-  const key = JSON.stringify([state.app.repository.path, selected.path, view]);
+  const key = JSON.stringify([state.app.repository.path, selected.path, view, state.diffContext]);
   const switching = target.dataset.diffKey !== key || target.classList.contains("hidden");
   const requestID = beginContentRequest(quiet ? "" : `Loading ${file.path}…`, switching ? visibleContent() : null);
   try {
@@ -1288,6 +1289,7 @@ async function loadDiff(file, quiet = false, renderFileList = true) {
       staged: String(selected.staged),
       whitespace: String(!!state.app.preferences.hideWhitespace),
       review: String(view === "all" && !current.conflicted),
+      context: state.diffContext,
     });
     const data = await api(`/api/diff?${qs}`);
     if (
@@ -2380,10 +2382,24 @@ async function showCommitRange(commitIDs) {
   }
 }
 
+$("#diffContextLines").addEventListener("change", (event) => {
+  state.diffContext = event.target.value;
+  const target = visibleDiff()?.node;
+  if (target?.id === "stashDiffView" && state.selectedBranchStashFile) {
+    showBranchStashFile(state.selectedBranchStash.ref, state.selectedBranchStashFile);
+  } else if (state.tab === "changes" && state.selectedFile) {
+    loadDiff(state.selectedFile);
+  } else if (state.tab === "history" && state.selectedCommitFile) {
+    const range = state.selectedRange;
+    if (range) showRangeFile(range.from, range.to, state.selectedCommitFile);
+    else showCommitFile(state.selectedCommit, state.selectedCommitFile);
+  }
+});
+
 async function showRangeFile(from, to, path) {
   const request = beginContentRequest(`Loading ${path}…`, $("#commitDiffView"));
   try {
-    const qs = new URLSearchParams({ from, to, path });
+    const qs = new URLSearchParams({ from, to, path, context: state.diffContext });
     const data = await api(`/api/diff?${qs}`);
     if (request !== state.diffLoadSequence || state.tab !== "history") return;
     renderRangeFile(from, to, path, data);
@@ -2435,7 +2451,7 @@ async function selectHistoryCommit(commitID, event) {
 async function showCommitFile(commit, path, commitData = null) {
   const request = beginContentRequest(`Loading ${path}…`, $("#commitDiffView"));
   try {
-    const qs = new URLSearchParams({ path, commit });
+    const qs = new URLSearchParams({ path, commit, context: state.diffContext });
     const data = await api(`/api/diff?${qs}`);
     if (request !== state.diffLoadSequence || state.tab !== "history") return;
     renderCommitFile(commit, path, data, commitData);
@@ -2558,6 +2574,25 @@ function commitContextMenu(commit, x, y) {
     `${item("amend", "Amend commit…", !isHead || !repo.canUndoCommit)}${item("undo", "Undo commit", !isHead || !repo.canUndoCommit)}${item("checkout", "Checkout commit", isHead || repo.hasChanges)}<div class="popover-divider"></div>${item("reorder", "Reorder commits…")}${item("revert", "Revert changes in commit")}<div class="popover-divider"></div>${item("create-branch", "Create branch from commit…")}${item("create-tag", "Create tag…")}${item("cherry-pick", "Cherry-pick commit…")}<div class="popover-divider"></div>${item("copy-sha", "Copy SHA")}`,
     280,
   );
+}
+
+function openFileActions(fileMenu, pointer) {
+  const path = fileMenu.dataset.fileMenu;
+  const f = state.app?.repository?.files.find((file) => file.path === path);
+  if (!f) return;
+  const canStage = isWorktreeChanged(f) || f?.conflicted;
+  const canUnstage = isIndexChanged(f);
+  const stageState = fileStageState(f);
+  const stageLabel = stageState === "partial"
+    ? "Stage remaining changes"
+    : "Stage file";
+  const unstageLabel = stageState === "partial"
+    ? "Unstage staged changes"
+    : "Unstage file";
+  const extension = basename(path).includes(".");
+  const menu = `${f?.conflicted ? `<div class="popover-section">Resolve conflict</div><button class="popover-item" data-file-action="conflict-ours" data-path="${html(path)}">Use current branch version</button><button class="popover-item" data-file-action="conflict-theirs" data-path="${html(path)}">Use incoming version</button><button class="popover-item" data-file-action="conflict-resolved" data-path="${html(path)}">Mark as resolved</button><div class="popover-divider"></div>` : ""}<button class="popover-item" data-file-action="stage" data-path="${html(path)}" ${canStage ? "" : "disabled"}>${stageLabel}</button><button class="popover-item" data-file-action="unstage" data-path="${html(path)}" ${canUnstage ? "" : "disabled"}>${unstageLabel}</button><button class="popover-item" data-file-action="patch" data-path="${html(path)}">Apply partial patch…</button><div class="popover-divider"></div><button class="popover-item" data-file-action="open" data-path="${html(path)}">Open in editor</button><button class="popover-item" data-file-action="reveal" data-path="${html(path)}">Show in file manager</button><button class="popover-item" data-file-action="copy-path" data-path="${html(path)}">Copy relative path</button><div class="popover-divider"></div><button class="popover-item" data-file-action="ignore-path" data-path="${html(path)}">Ignore this path</button><button class="popover-item" data-file-action="ignore-extension" data-path="${html(path)}" ${extension ? "" : "disabled"}>Ignore files with this extension</button><div class="popover-divider"></div><button class="popover-item danger-item" data-file-action="discard" data-path="${html(path)}">${f?.kind === "untracked" ? "Move untracked path to Trash" : "Discard working changes"}</button>`;
+  if (pointer) openPopoverAt(pointer.clientX, pointer.clientY, menu, 290);
+  else openPopover(fileMenu, menu, 290);
 }
 
 function changesContextMenu(x, y) {
@@ -3875,23 +3910,7 @@ document.addEventListener("click", async (event) => {
   }
   const fileMenu = event.target.closest("[data-file-menu]");
   if (fileMenu) {
-    const path = fileMenu.dataset.fileMenu;
-    const f = state.app.repository.files.find((x) => x.path === path);
-    const canStage = isWorktreeChanged(f) || f?.conflicted;
-    const canUnstage = isIndexChanged(f);
-    const stageState = fileStageState(f);
-    const stageLabel = stageState === "partial"
-      ? "Stage remaining changes"
-      : "Stage file";
-    const unstageLabel = stageState === "partial"
-      ? "Unstage staged changes"
-      : "Unstage file";
-    const extension = basename(path).includes(".");
-    openPopover(
-      fileMenu,
-      `${f?.conflicted ? `<div class="popover-section">Resolve conflict</div><button class="popover-item" data-file-action="conflict-ours" data-path="${html(path)}">Use current branch version</button><button class="popover-item" data-file-action="conflict-theirs" data-path="${html(path)}">Use incoming version</button><button class="popover-item" data-file-action="conflict-resolved" data-path="${html(path)}">Mark as resolved</button><div class="popover-divider"></div>` : ""}<button class="popover-item" data-file-action="stage" data-path="${html(path)}" ${canStage ? "" : "disabled"}>${stageLabel}</button><button class="popover-item" data-file-action="unstage" data-path="${html(path)}" ${canUnstage ? "" : "disabled"}>${unstageLabel}</button><button class="popover-item" data-file-action="patch" data-path="${html(path)}">Apply partial patch…</button><div class="popover-divider"></div><button class="popover-item" data-file-action="open" data-path="${html(path)}">Open in editor</button><button class="popover-item" data-file-action="reveal" data-path="${html(path)}">Show in file manager</button><button class="popover-item" data-file-action="copy-path" data-path="${html(path)}">Copy relative path</button><div class="popover-divider"></div><button class="popover-item" data-file-action="ignore-path" data-path="${html(path)}">Ignore this path</button><button class="popover-item" data-file-action="ignore-extension" data-path="${html(path)}" ${extension ? "" : "disabled"}>Ignore files with this extension</button><div class="popover-divider"></div><button class="popover-item danger-item" data-file-action="discard" data-path="${html(path)}">${f?.kind === "untracked" ? "Move untracked path to Trash" : "Discard working changes"}</button>`,
-      290,
-    );
+    openFileActions(fileMenu);
     return;
   }
   const file = event.target.closest("[data-file]");
@@ -4180,7 +4199,13 @@ document.addEventListener("contextmenu", (event) => {
     commitContextMenu(commit, event.clientX, event.clientY);
     return;
   }
-  if (event.target.closest("[data-changes-menu]")) {
+  const fileMenu = event.target.closest("#fileList .file-row")?.querySelector("[data-file-menu]");
+  if (fileMenu) {
+    event.preventDefault();
+    openFileActions(fileMenu, event);
+    return;
+  }
+  if (event.target.closest("[data-changes-menu], #fileList")) {
     event.preventDefault();
     changesContextMenu(event.clientX, event.clientY);
     return;

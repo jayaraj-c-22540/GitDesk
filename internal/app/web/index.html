@@ -334,6 +334,7 @@
               </div>
               <div class="content-actions">
                 <span class="diff-stats" id="diffStats"></span>
+                <button type="button" class="icon-button" id="openDiffSearch" aria-label="Find in diff" title="Find in diff (Ctrl+F)" aria-controls="diffSearch" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-search"></use></svg></button>
                 <button class="icon-button hidden" id="openFileButton" data-command="open-selected-file" aria-label="Open selected file in editor" title="Open in editor"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-code"></use></svg></button>
                 <button class="icon-button hidden" id="revealFileButton" data-command="reveal-selected-file" aria-label="Reveal selected file" title="Reveal in file manager"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-folder-open"></use></svg></button>
                 <button
@@ -343,6 +344,20 @@
                 >
                   <span>Working tree</span>
                 </button>
+                <label class="diff-context-control">
+                  <span>Context</span>
+                  <select id="diffContextLines" class="diff-context-select" title="Unchanged lines before and after each edit" aria-label="Diff context lines">
+                      <option value="0">0 lines</option>
+                      <option value="1">1 line</option>
+                      <option value="3" selected>3 lines</option>
+                      <option value="5">5 lines</option>
+                      <option value="10">10 lines</option>
+                      <option value="20">20 lines</option>
+                      <option value="50">50 lines</option>
+                      <option value="100">100 lines</option>
+                      <option value="999999">Full file</option>
+                  </select>
+                </label>
                 <button
                   class="tiny-button wrap-toggle"
                   id="wrapDiffButton"
@@ -415,6 +430,13 @@
             </div>
             <div class="diff-view hidden" id="diffView"></div>
             <div class="commit-detail hidden" id="commitDetail"></div>
+            <div class="diff-search" id="diffSearch" role="search" aria-label="Find in diff" hidden>
+              <input type="search" aria-label="Find text in diff" placeholder="Find in diff" autocomplete="off">
+              <output aria-live="polite"></output>
+              <button type="button" class="icon-button" data-find-previous aria-label="Previous match" title="Previous match (Shift+Enter)"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-left"></use></svg></button>
+              <button type="button" class="icon-button" data-find-next aria-label="Next match" title="Next match (Enter)"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-right"></use></svg></button>
+              <button type="button" class="icon-button" data-find-close aria-label="Close find" title="Close find (Esc)"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-x"></use></svg></button>
+            </div>
           </section>
         </section>
       </main>
@@ -474,6 +496,7 @@
     <script src="/assets/motion.js" defer></script>
     <script src="/assets/loading.js" defer></script>
     <script src="/assets/inline-diff.js" defer></script>
+    <script src="/assets/diff-search.js" defer></script>
     <script src="/assets/app.js" defer></script>
   </body>
 </html>

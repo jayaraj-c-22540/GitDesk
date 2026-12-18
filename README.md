@@ -11,7 +11,7 @@ The project does **not** copy or depend on GitHub Desktop, a GitHub Desktop Linu
 The main window follows a focused three-part workflow:
 
 1. The repository bar selects a repository, worktree, branch, and synchronization action.
-2. The left pane switches between changed files and commit history.
+2. The **Changes** and **History** tabs each fill half the top of the left pane.
 3. The main pane displays unified or side-by-side diffs. History mode keeps the commit list, changed-file list, and selected diff visible together.
 
 The compact repository toolbar also exposes remote hosting, GitHub account state,
@@ -29,6 +29,24 @@ patches use file-level staging with an explanation in the diff workspace.
 Oversized diffs show a preview limit message and remain available for whole-file
 staging. Open the file in an editor or use Git in a terminal to inspect the full
 change.
+
+The Changes list stays sorted by path when you stage or unstage a file.
+Right-click a row or use its three-dot button to open file actions. Right-click
+empty space in the list for bulk actions.
+
+Both diff layouts highlight character-level additions and deletions inside
+modified lines. Use **Context** above the diff to choose how many unchanged
+lines appear before and after each edit. Choose **0 lines** for changes only,
+or **Full file** to include all unchanged lines within the preview limit.
+Context controls are available for working changes, commits, commit ranges,
+saved changes, and branch comparisons.
+
+Press **Ctrl+F** or click the magnifying glass to search the displayed diff.
+Other matches appear in yellow, and the current match has an orange highlight
+and outline. Press **Enter** for the next match, **Shift+Enter** for the previous
+match, and **Esc** to close search. Navigation scrolls smoothly to off-screen
+matches and jumps directly when reduced motion is enabled. Choose **Full file**
+before searching to include unchanged lines outside the default context.
 
 Diff rows are laid out eagerly, not deferred until scrolling. Temporary drag
 highlighting is separate from staged checkbox state and does not change the

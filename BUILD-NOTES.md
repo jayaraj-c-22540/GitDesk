@@ -1,6 +1,6 @@
 # Build and run notes
 
-This bundle contains the complete enhanced GitDesk 0.5.2 source.
+This repository contains the GitDesk source and the Ubuntu desktop build.
 
 ## Preview immediately
 
@@ -22,11 +22,10 @@ make build
 ./bin/gitdesk
 ```
 
-The native build requires GTK 3 and WebKitGTK 4.1 development packages. The
-`gitdesk-native` executable is intentionally not prebuilt in this archive: it is
-dynamically linked and should be compiled on the target Ubuntu release so it
-uses that system's GTK/WebKitGTK ABI. The validation host did not provide those
-development headers.
+The native build requires GTK 3 and WebKitGTK 4.1 development packages.
+`make build` writes the launcher and dynamically linked desktop binary to
+`bin/`. Build on the target Ubuntu release to use that system's GTK and WebKitGTK
+libraries. Close any running copy before restarting with `./bin/gitdesk`.
 
 CI or source validation without GTK/WebKitGTK headers:
 
@@ -42,6 +41,21 @@ Install and authenticate GitHub CLI (`gh auth login`) to enable account
 repositories, pull requests, checks, checkout, failed-check re-runs, and issue
 creation. Core Git workflows do not require GitHub CLI.
 
-## Motion pass validation
+## Diff and search validation
 
-The project-wide animation/transition pass was validated with `make test-headless`, including Go tests, Go vet, shell/Python syntax checks, partial-stage regression tests, and the three-state staging regression test, rewritten-history force-push regression, and diverged-sync routing regression. JavaScript syntax was also checked with `node --check internal/app/web/app.js`.
+Run `make test-headless` for the Go, Git, staging, and JavaScript checks.
+With Chromium and Playwright configured as described in the README, run
+`make test-ui-workflows` for the desktop workflow tests in Chromium.
+Run `make test-native-diff` with the GTK and WebKitGTK development packages
+and a graphical session to verify the native diff renderer.
+
+The browser workflow harness supports focused runs after `make headless`.
+
+```bash
+node tests/workflows-ui.js bin/gitdesk-headless .tmp/diff-context-results.json --diff-context-only
+node tests/workflows-ui.js bin/gitdesk-headless .tmp/diff-search-results.json --diff-search-only
+```
+
+The context check covers zero-context staging and the full-file view. The
+search check covers clearing and replacing queries, active match highlighting,
+smooth navigation, and instant navigation with reduced motion enabled.

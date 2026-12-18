@@ -35,6 +35,23 @@ async function runNativeDiffTest(repo) {
   await ready();
   await wait(() => document.querySelectorAll("#diffView [data-diff-select]").length === 3000, "complete file diff");
   ensure(!diff.inert && !diff.classList.contains("content-outgoing"), "new native diff remained in its outgoing state");
+  document.querySelector("#openDiffSearch").click();
+  const search = document.querySelector("#diffSearch input");
+  search.value = "scroll row 2999";
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  await wait(() => document.querySelector("#diffSearch output").textContent === "1 / 1", "native diff search");
+  const foundText = () => [...diff.querySelectorAll(".diff-find-active")].map((mark) => mark.textContent).join("");
+  await wait(() => foundText() === "scroll row 2999", "visible native active match");
+  search.value = "";
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  ensure(!diff.querySelector(".diff-find-match"), "clearing the search left native highlights");
+  search.value = "scroll row 0";
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  await wait(() => foundText() === "scroll row 0", "native replacement match");
+  ensure(document.querySelector("#diffSearch output").textContent === "1 / 1", "native replacement search retained old highlights");
+  ensure([...diff.querySelectorAll(".diff-find-match")].every((mark) => mark.classList.contains("diff-find-active")),
+    "native replacement search retained inactive highlights");
+  document.querySelector("[data-find-close]").click();
   const buttons = () => [...diff.querySelectorAll("[data-diff-select]")];
   let checked = 0;
   for (const mode of ["unified", "split"]) {

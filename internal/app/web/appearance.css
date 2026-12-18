@@ -1017,3 +1017,68 @@ body[data-theme] .repository-bar .toolbar-icon:hover:not(:disabled) {
 
 .inline-diff-add { background: color-mix(in srgb, var(--green) 34%, transparent); }
 .inline-diff-del { background: color-mix(in srgb, var(--red) 34%, transparent); }
+
+.diff-context-control {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--subtle);
+}
+
+.diff-context-select {
+  min-width: 0;
+  height: 28px;
+  padding-inline: 6px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+
+@media (max-width: 1120px) {
+  .diff-context-control > span { display: none; }
+}
+
+.content-pane,
+.review-content {
+  position: relative;
+}
+
+.diff-search {
+  position: absolute;
+  z-index: 5;
+  inset-inline-end: 12px;
+  top: 68px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  max-width: calc(100% - 24px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 4px 16px #0003;
+}
+
+.diff-search[hidden] { display: none; }
+.review-content > .diff-search { top: 50px; }
+.diff-search input { min-width: 0; width: 180px; }
+.diff-search output { white-space: nowrap; color: var(--subtle); font-size: 11px; }
+.diff-search .icon-button { flex: none; }
+
+.diff-find-match {
+  background: #f1d16b;
+  color: #282211;
+}
+
+.diff-find-match.diff-find-active {
+  background: #ffa94d;
+  color: #241509;
+  box-shadow: inset 0 0 0 1px #8a3600, 0 0 0 1px #ffe6a7;
+  border-radius: 2px;
+  box-decoration-break: clone;
+}

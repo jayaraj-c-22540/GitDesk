@@ -668,6 +668,184 @@ async function verifyInterfaceMotion() {
   return { animatedRemoval: true, noninteractiveGhosts: true, stableStagingRows: true, reducedMotion: true, rapidReopen: true };
 }
 
+async function verifyChangesContextMenu() {
+  const repo = fixture("file context menu");
+  const name = "file with spaces.txt";
+  write(repo, name, "change for context menu\n");
+  await open(repo);
+  const popover = page.locator("#popover");
+  await row(name).locator("[data-file-menu]").click();
+  const expected = await popover.locator("[data-file-action]").allTextContents();
+  assert(expected.includes("Stage file"));
+  await page.keyboard.press("Escape");
+  await row(name).locator(".file-path").click({ button: "right" });
+  await popover.locator('[data-file-action="stage"]').waitFor();
+  assert.deepEqual(await popover.locator("[data-file-action]").allTextContents(), expected);
+  await popover.locator('[data-file-action="stage"]').click();
+  await ready();
+  assert.equal(git(repo, "diff", "--cached", "--name-only"), name);
+  await row(name).locator(".file-path").click({ button: "right" });
+  await popover.locator('[data-file-action="unstage"]').click();
+  await ready();
+  assert.equal(git(repo, "diff", "--cached", "--name-only"), "");
+}
+
+async function verifyDiffSearch() {
+  const repo = fixture("search within diff");
+  const first = "first.txt", second = "second.txt";
+  const lines = ["NEEDLE at start", ...Array.from({ length: 120 }, (_, i) => `line ${i}`), "needle at end"];
+  write(repo, first, lines.join("\n") + "\n");
+  write(repo, second, "before\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", "Search baseline");
+  git(repo, "switch", "-c", "find");
+  lines[10] = "updated";
+  write(repo, first, lines.join("\n") + "\n");
+  write(repo, second, "needle in another file\n");
+  await open(repo);
+  await page.locator("#unifiedMode").click();
+  await file(first);
+  await page.locator("#diffContextLines").selectOption("999999");
+  await ready();
+  await page.keyboard.press("Control+f");
+  const input = page.getByRole("searchbox", { name: "Find text in diff" });
+  const output = page.locator("#diffSearch output");
+  await input.fill("needle");
+  await page.waitForFunction(() => document.querySelector("#diffSearch output").textContent === "1 / 2");
+  const active = page.locator("#diffView .diff-find-active");
+  const marks = page.locator("#diffView .diff-find-match");
+  await active.first().waitFor();
+  assert.equal(await active.innerText(), "NEEDLE");
+  await page.locator("#diffView").evaluate((view) => {
+    const scrollTo = view.scrollTo.bind(view);
+    view.scrollTo = (options) => {
+      view.dataset.searchScrollBehavior = options.behavior;
+      scrollTo(options);
+    };
+  });
+  await page.getByRole("button", { name: "Next match" }).click();
+  assert.equal(await output.innerText(), "2 / 2");
+  assert.equal(await active.innerText(), "needle");
+  assert.equal(await page.locator("#diffView").getAttribute("data-search-scroll-behavior"), "smooth");
+  await page.waitForFunction(() => {
+    const view = document.querySelector("#diffView").getBoundingClientRect();
+    const match = document.querySelector("#diffView .diff-find-active").getBoundingClientRect();
+    return match.top >= view.top && match.bottom <= view.bottom;
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await input.press("Shift+Enter");
+  assert.equal(await output.innerText(), "1 / 2");
+  assert.equal(await active.innerText(), "NEEDLE");
+  assert.equal(await page.locator("#diffView").getAttribute("data-search-scroll-behavior"), "instant");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+
+  await input.fill("");
+  assert.equal(await marks.count(), 0, "clearing the query left previous highlights");
+  await input.fill("updated");
+  await page.waitForFunction(() => document.querySelector("#diffSearch output").textContent === "1 / 1");
+  assert.deepEqual(await marks.allTextContents(), ["updated"], "new query retained old highlights");
+  await input.fill("needle");
+  await page.waitForFunction(() => document.querySelector("#diffSearch output").textContent === "1 / 2");
+  await file(second);
+  await page.waitForFunction(() => document.querySelector("#diffSearch output").textContent === "1 / 1");
+  await input.fill("[missing]");
+  await page.waitForFunction(() => document.querySelector("#diffSearch output").textContent === "No matches");
+  await input.press("Escape");
+  await input.waitFor({ state: "hidden" });
+  assert.equal(await marks.count(), 0);
+
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", "Search the compare diff");
+  const review = await page.context().newPage();
+  try {
+    await review.goto(new URL("/compare?base=main&head=find", url).href);
+    await review.locator('[data-review-file="second.txt"]:visible').first().click();
+    await review.getByRole("button", { name: "Find in diff" }).click();
+    await review.getByRole("searchbox", { name: "Find text in diff" }).fill("needle in another file");
+    await review.waitForFunction(() => document.querySelector("#diffSearch output").textContent === "1 / 1");
+  } finally {
+    await review.close();
+  }
+}
+
+async function verifyDiffContext() {
+  const repo = fixture("diff context options");
+  const name = "context.txt";
+  const lines = Array.from({ length: 32 }, (_, index) => `unchanged row ${index + 1}`);
+  write(repo, name, lines.join("\n") + "\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", "Context baseline");
+  git(repo, "switch", "-c", "context");
+  lines[7] = "first edit";
+  lines[23] = "second edit";
+  write(repo, name, lines.join("\n") + "\n");
+  await open(repo);
+  await page.locator("#unifiedMode").click();
+  await file(name);
+
+  const context = page.locator("#diffContextLines");
+  const working = page.locator("#diffView");
+  const history = page.locator("#commitDiffView");
+  assert.equal(await working.locator(".diff-line.context").count(), 12);
+  await context.selectOption("0");
+  await ready();
+  assert.equal(await working.locator(".diff-line.context").count(), 0);
+  await working.locator("[data-diff-hunk]").first().click();
+  await ready();
+  assert.match(git(repo, "diff", "--cached", "--", name), /first edit/);
+  assert.doesNotMatch(git(repo, "diff", "--cached", "--", name), /second edit/);
+  await context.selectOption("999999");
+  await ready();
+  const contextRows = working.locator(".diff-line.context");
+  assert.match(await contextRows.first().innerText(), /unchanged row 1$/);
+  assert.match(await contextRows.last().innerText(), /unchanged row 32$/);
+
+  await command("stash");
+  await submit({ message: "Context fixture" });
+  await command("stashes");
+  await page.locator('[data-view-manual-stash]').filter({ hasText: "View & restore" }).first().click();
+  await page.locator("#stashDiffView .diff-line.context").last().waitFor();
+  assert.match(await page.locator("#stashDiffView .diff-line.context").last().innerText(), /unchanged row 32$/);
+  await context.selectOption("0");
+  await ready();
+  assert.equal(await page.locator("#stashDiffView .diff-line.context").count(), 0);
+  git(repo, "stash", "pop", "--index");
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", "Edit context fixture");
+  git(repo, "commit", "--allow-empty", "-m", "End of context range");
+  await refresh();
+
+  await page.locator('[data-tab="history"]').click();
+  const edit = page.locator(".history-item").filter({ hasText: "Edit context fixture" });
+  await edit.click();
+  await history.locator(".diff-line.add").first().waitFor();
+  assert.equal(await history.locator(".diff-line.context").count(), 0);
+  await context.selectOption("999999");
+  await ready();
+  assert.match(await history.locator(".diff-line.context").last().innerText(), /unchanged row 32$/);
+
+  await page.locator(".history-item").filter({ hasText: "End of context range" }).click({ modifiers: ["Shift"] });
+  await page.locator(".range-inspector [data-range-file].selected").waitFor();
+  assert.match(await history.locator(".diff-line.context").last().innerText(), /unchanged row 32$/);
+  await context.selectOption("0");
+  await ready();
+  assert.equal(await history.locator(".diff-line.context").count(), 0);
+
+  const review = await page.context().newPage();
+  try {
+    await review.goto(new URL("/compare?base=main&head=context", url).href);
+    await review.locator('#reviewDiff .split-code.add').first().waitFor();
+    await review.locator("#contextLines").selectOption("0");
+    await review.waitForFunction(() => document.querySelector("#reviewStatus").textContent.startsWith("Reviewing"));
+    assert.equal(await review.locator("#reviewDiff .split-code.context").count(), 0);
+    await review.locator("#contextLines").selectOption("999999");
+    await review.waitForFunction(() => document.querySelector("#reviewStatus").textContent.startsWith("Reviewing"));
+    assert.match(await review.locator("#reviewDiff .split-code.context").last().innerText(), /unchanged row 32$/);
+  } finally {
+    await review.close();
+  }
+}
+
 async function verifyInlineDiff() {
   const repo = fixture("inline diff");
   const name = "example.txt";
@@ -1032,6 +1210,18 @@ async function main() {
     await check("Modern minimal appearance, local Lucide icons, accessible controls and reduced motion", () => verifyAppearance(repo));
     return;
   }
+  if (process.argv.includes("--file-context-menu-only")) {
+    await check("Changes file right-click opens the file actions menu", verifyChangesContextMenu);
+    return;
+  }
+  if (process.argv.includes("--diff-search-only")) {
+    await check("Text search within diffs and branch review", verifyDiffSearch);
+    return;
+  }
+  if (process.argv.includes("--diff-context-only")) {
+    await check("Diff context options and full-file view across worktrees, commits, stashes and branch review", verifyDiffContext);
+    return;
+  }
   if (process.argv.includes("--inline-diff-only")) {
     await check("Character-level diff highlighting in Changes, History and Branch Review", verifyInlineDiff);
     return;
@@ -1094,6 +1284,8 @@ async function main() {
   await check("Safe interface entrances, removals and rapid reopening", verifyInterfaceMotion);
   await check("Diff and history handoffs retain the outgoing content", verifyContentHandoffs);
   await check("Character-level diff highlighting in Changes, History and Branch Review", verifyInlineDiff);
+  await check("Text search within diffs and branch review", verifyDiffSearch);
+  await check("Diff context options and full-file view across worktrees, commits, stashes and branch review", verifyDiffContext);
   await check("Visible progress for delayed requests with safe cleanup", verifyLoadingProgress);
   await check("Complete diff survives individual checkbox stage and unstage", verifyCompleteLineReview);
   await check("Diff rows paint eagerly during scrolling", verifyEagerDiffScrolling);
@@ -1134,6 +1326,8 @@ async function main() {
     }
     await open(repo);
   });
+  await check("Changes file right-click opens the file actions menu", verifyChangesContextMenu);
+  await open(repo);
   await check("File search, scopes, stage/unstage, mixed state and bulk controls", async () => {
     write(repo, "file with spaces.txt", "base\nstaged addition\n");
     git(repo, "add", ".");

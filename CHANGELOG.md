@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Diff review and search
+
+- Highlight character-level edits in unified and side-by-side diffs.
+- Choose the number of unchanged lines around each edit, or select **Full file**
+  to expand the diff within preview limits.
+- Find text in the displayed diff with **Ctrl+F**. The active match uses a
+  distinct highlight, and clearing or replacing a query removes its old marks.
+- Scroll smoothly to off-screen matches with Next and Previous. Reduced motion
+  keeps navigation instant.
+- Open file actions by right-clicking a Changes row. The list stays sorted by
+  path during staging, and the Changes and History tabs fill the sidebar width.
+
+### Branch switching and saved work
+
+- Dirty branch switches now ask whether to **Bring changes** to the destination or **Leave them here** on the current branch.
+- **Leave them here** saves tracked, staged, unstaged, and untracked work in a GitDesk-managed branch stash and switches with a clean working tree.
+- Returning to a branch no longer auto-restores its saved changes; GitDesk shows a **View stash** banner and requires an explicit Restore or Discard decision after review.
+- Branch stashes now open in the main review workspace using the same file-list + per-file diff layout as commit inspection, so large saved change sets remain practical to review.
+- The dirty-branch switch dialog is reduced to the branch name and the three actual choices: Cancel, Bring changes, or Leave here.
+- Restore uses the stash index state so staged files return staged, while failed branch switches restore the original working tree instead of leaving a duplicate stash.
+- Managed branch stashes are guarded so they cannot be restored or discarded from the wrong branch.
+
 ## 0.5.2 — Diverged history push recovery
 
 ### Push and sync
@@ -14,18 +38,6 @@
 
 - Added a JavaScript regression proving ahead+behind never selects Pull.
 - Added an end-to-end Git regression that pushes two commits, rewrites the published history, adds another commit, verifies normal push rejection, and verifies the GitDesk force-with-lease path updates the remote successfully.
-
-## Unreleased — Explicit branch change handling
-
-### Branch switching and saved work
-
-- Dirty branch switches now ask whether to **Bring changes** to the destination or **Leave them here** on the current branch.
-- **Leave them here** saves tracked, staged, unstaged, and untracked work in a GitDesk-managed branch stash and switches with a clean working tree.
-- Returning to a branch no longer auto-restores its saved changes; GitDesk shows a **View stash** banner and requires an explicit Restore or Discard decision after review.
-- Branch stashes now open in the main review workspace using the same file-list + per-file diff layout as commit inspection, so large saved change sets remain practical to review.
-- The dirty-branch switch dialog is reduced to the branch name and the three actual choices: Cancel, Bring changes, or Leave here.
-- Restore uses the stash index state so staged files return staged, while failed branch switches restore the original working tree instead of leaving a duplicate stash.
-- Managed branch stashes are guarded so they cannot be restored or discarded from the wrong branch.
 
 ## 0.5.1 — Responsive three-state staging
 

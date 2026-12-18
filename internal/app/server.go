@@ -487,6 +487,14 @@ func (a *App) removeRepository(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"removed": true})
 }
 
+func diffContext(raw string) []int {
+	count, err := strconv.Atoi(raw)
+	if err != nil {
+		return nil
+	}
+	return []int{count}
+}
+
 func (a *App) getDiff(w http.ResponseWriter, r *http.Request) {
 	runner, err := a.runner()
 	if err != nil {
@@ -498,9 +506,10 @@ func (a *App) getDiff(w http.ResponseWriter, r *http.Request) {
 	first := r.URL.Query().Get("from")
 	last := r.URL.Query().Get("to")
 	staged := r.URL.Query().Get("staged") == "true"
+	contextLines := diffContext(r.URL.Query().Get("context"))
 	whitespace := r.URL.Query().Get("whitespace") == "true"
 	if r.URL.Query().Get("review") == "true" && commit == "" && first == "" && last == "" {
-		review, err := runner.ReviewDiff(path, whitespace)
+		review, err := runner.ReviewDiff(path, whitespace, contextLines...)
 		if err != nil {
 			writeDiffError(w, err)
 			return
@@ -514,9 +523,9 @@ func (a *App) getDiff(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "both range endpoints are required", "RANGE")
 			return
 		}
-		out, err = runner.RangeDiff(first, last, path, whitespace)
+		out, err = runner.RangeDiff(first, last, path, whitespace, contextLines...)
 	} else {
-		out, err = runner.Diff(path, commit, staged, whitespace)
+		out, err = runner.Diff(path, commit, staged, whitespace, contextLines...)
 	}
 	if err != nil {
 		writeDiffError(w, err)
@@ -1234,7 +1243,7 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		}
 		return g.Run("stash", "show", "--name-status", "-z", "--include-untracked", q.Ref)
 	case "stash-file-preview":
-		return g.StashDiff(q.Ref, q.Path)
+		return g.StashDiff(q.Ref, q.Path, diffContext(q.Options["context"])...)
 	case "branch-stash-files":
 		if e := refOK(); e != nil {
 			return "", e
@@ -1247,7 +1256,7 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
 			return "", err
 		}
-		return g.StashDiff(q.Ref, q.Path)
+		return g.StashDiff(q.Ref, q.Path, diffContext(q.Options["context"])...)
 	case "branch-stash-restore":
 		if e := refOK(); e != nil {
 			return "", e

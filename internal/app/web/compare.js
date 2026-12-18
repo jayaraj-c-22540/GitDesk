@@ -825,7 +825,7 @@ function installEvents() {
     }
   });
   $("#contextLines").addEventListener("change", (event) => {
-    state.context = Number(event.target.value) || 3;
+    state.context = Number(event.target.value);
     loadSelectedDiff();
   });
   $("#ignoreWhitespace").addEventListener("change", (event) => {

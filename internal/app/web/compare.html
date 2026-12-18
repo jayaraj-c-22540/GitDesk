@@ -100,6 +100,13 @@
         </aside>
 
         <section class="review-content">
+          <div class="diff-search" id="diffSearch" role="search" aria-label="Find in diff" hidden>
+              <input type="search" aria-label="Find text in diff" placeholder="Find in diff" autocomplete="off">
+              <output aria-live="polite"></output>
+              <button type="button" class="icon-button" data-find-previous aria-label="Previous match" title="Previous match (Shift+Enter)"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-left"></use></svg></button>
+              <button type="button" class="icon-button" data-find-next aria-label="Next match" title="Next match (Enter)"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-right"></use></svg></button>
+              <button type="button" class="icon-button" data-find-close aria-label="Close find" title="Close find (Esc)"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-x"></use></svg></button>
+            </div>
           <div class="review-files-view" id="filesView">
             <div class="review-overview-bar">
               <div class="review-overview-primary">
@@ -135,12 +142,19 @@
                 </div>
               </header>
               <div class="review-diff-toolbar">
+                <button type="button" class="icon-button" id="openDiffSearch" aria-label="Find in diff" title="Find in diff (Ctrl+F)" aria-controls="diffSearch" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-search"></use></svg></button>
                 <div class="context-control">
                   <span>Context</span>
                   <select id="contextLines" aria-label="Diff context lines">
-                    <option value="3">3 lines</option>
+                    <option value="0">0 lines</option>
+                    <option value="1">1 line</option>
+                    <option value="3" selected>3 lines</option>
+                    <option value="5">5 lines</option>
+                    <option value="10">10 lines</option>
                     <option value="20">20 lines</option>
-                    <option value="999999">All unchanged lines</option>
+                    <option value="50">50 lines</option>
+                    <option value="100">100 lines</option>
+                    <option value="999999">Full file</option>
                   </select>
                 </div>
                 <label class="toolbar-check"><input type="checkbox" id="ignoreWhitespace" /><span>Ignore whitespace</span></label>
@@ -183,6 +197,7 @@
     <script src="/assets/motion.js" defer></script>
     <script src="/assets/loading.js" defer></script>
     <script src="/assets/inline-diff.js" defer></script>
+    <script src="/assets/diff-search.js" defer></script>
     <script src="/assets/compare.js" defer></script>
   </body>
 </html>
