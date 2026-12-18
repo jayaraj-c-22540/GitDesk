@@ -1430,6 +1430,7 @@ function parseDiff(text) {
   const lines = [];
   const rawLines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
   for (const raw of rawLines) {
+    if (raw.startsWith("diff ")) currentHunk = -1;
     const oldPos = oldNo;
     const newPos = newNo;
     let kind = "context";
@@ -1443,8 +1444,7 @@ function parseDiff(text) {
       kind = "hunk";
       currentHunk = lines.length;
     } else if (
-      raw.startsWith("+++ ") ||
-      raw.startsWith("--- ") ||
+      (currentHunk < 0 && (raw.startsWith("+++ ") || raw.startsWith("--- "))) ||
       raw.startsWith("diff ") ||
       raw.startsWith("index ") ||
       raw.startsWith("new file") ||
@@ -1484,13 +1484,14 @@ function parseDiff(text) {
   return { lines, additions, deletions };
 }
 
-function highlightCode(raw) {
+function highlightCode(raw, ranges, kind, prefixLength = 0) {
+  const paint = window.gitdeskInlineDiff.painter(raw, ranges, kind, html, prefixLength);
   const pattern =
     /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*$|\/\*.*?\*\/|\b(?:break|case|catch|class|const|continue|default|defer|do|else|enum|export|extends|false|finally|for|func|function|go|if|import|in|interface|let|map|new|null|package|private|public|range|return|select|static|struct|switch|this|throw|true|try|type|var|while)\b|\b\d+(?:\.\d+)?\b)/gm;
   let result = "";
   let offset = 0;
   for (const match of raw.matchAll(pattern)) {
-    result += html(raw.slice(offset, match.index));
+    result += paint(offset, match.index);
     const tokenValue = match[0];
     const tokenClass =
       tokenValue.startsWith("//") || tokenValue.startsWith("/*")
@@ -1500,10 +1501,10 @@ function highlightCode(raw) {
           : /^\d/.test(tokenValue)
             ? "syntax-number"
             : "syntax-keyword";
-    result += `<span class="${tokenClass}">${html(tokenValue)}</span>`;
+    result += `<span class="${tokenClass}">${paint(match.index, match.index + tokenValue.length)}</span>`;
     offset = match.index + tokenValue.length;
   }
-  return result + html(raw.slice(offset));
+  return result + paint(offset, raw.length);
 }
 
 const isSelectableDiffLine = (line) =>
@@ -1552,6 +1553,7 @@ function hunkSelectionButton(hunkIndex) {
 }
 
 function renderUnified(parsed, selectable) {
+  const { ranges } = window.gitdeskInlineDiff.prepare(parsed.lines);
   return `<div class="diff-table ${selectable ? "diff-selectable" : ""}">${parsed.lines
     .filter((line) => line.visible !== false)
     .map((line) => {
@@ -1565,12 +1567,12 @@ function renderUnified(parsed, selectable) {
           : "";
       const selected = selectable && isSelectableDiffLine(line)
         && (lineIsStaged(line) || state.selectedDiffLines.has(line.index));
-      return `<div class="diff-line ${line.kind}" ${selectableAttr}>${selectable ? `<span class="line-select-cell">${lineSelectionButton(line)}</span>` : ""}<span class="line-no">${line.left}</span><span class="line-no">${line.right}</span><span class="line-code ${selected ? "line-selected" : ""}"><span class="line-code-text">${highlightCode(line.raw)}</span>${hunkControl}</span></div>`;
+      return `<div class="diff-line ${line.kind}" ${selectableAttr}>${selectable ? `<span class="line-select-cell">${lineSelectionButton(line)}</span>` : ""}<span class="line-no">${line.left}</span><span class="line-no">${line.right}</span><span class="line-code ${selected ? "line-selected" : ""}"><span class="line-code-text">${highlightCode(line.raw, ranges.get(line), line.kind, 1)}</span>${hunkControl}</span></div>`;
     })
     .join("")}</div>`;
 }
 
-function splitCell(line, side, selectable) {
+function splitCell(line, side, selectable, ranges) {
   if (!line)
     return `${selectable ? '<span class="split-select blank" aria-hidden="true"></span>' : ""}<span class="split-no blank"></span><span class="split-code blank"></span>`;
   const number = side === "left" ? line.left : line.right;
@@ -1585,10 +1587,11 @@ function splitCell(line, side, selectable) {
       : "";
   const selected = selectable && isSelectableDiffLine(line)
     && (lineIsStaged(line) || state.selectedDiffLines.has(line.index));
-  return `${selectable ? `<span class="split-select ${line.kind}">${lineSelectionButton(line)}</span>` : ""}<span class="split-no ${line.kind}" ${selectableAttr}>${number}</span><span class="split-code ${line.kind} ${selected ? "line-selected" : ""}" ${selectableAttr}>${highlightCode(source)}</span>`;
+  return `${selectable ? `<span class="split-select ${line.kind}">${lineSelectionButton(line)}</span>` : ""}<span class="split-no ${line.kind}" ${selectableAttr}>${number}</span><span class="split-code ${line.kind} ${selected ? "line-selected" : ""}" ${selectableAttr}>${highlightCode(source, ranges, line.kind)}</span>`;
 }
 
 function renderSplit(parsed, selectable) {
+  const { ranges, blocks } = window.gitdeskInlineDiff.prepare(parsed.lines);
   const rows = [];
   for (let index = 0; index < parsed.lines.length; ) {
     const line = parsed.lines[index];
@@ -1605,18 +1608,21 @@ function renderSplit(parsed, selectable) {
       index += 1;
       continue;
     }
-    if (line.kind === "del") {
-      const removed = [];
-      const added = [];
-      while (parsed.lines[index]?.kind === "del")
-        removed.push(parsed.lines[index++]);
-      while (parsed.lines[index]?.kind === "add")
-        added.push(parsed.lines[index++]);
-      const count = Math.max(removed.length, added.length);
-      for (let pair = 0; pair < count; pair += 1)
+    const block = blocks.get(line);
+    if (block) {
+      for (const [before, after] of block.rows) {
         rows.push(
-          `<div class="split-row">${splitCell(removed[pair], "left", selectable)}${splitCell(added[pair], "right", selectable)}</div>`,
+          `<div class="split-row">${splitCell(before, "left", selectable, ranges.get(before))}${splitCell(after, "right", selectable, ranges.get(after))}</div>`,
         );
+      }
+      for (const marker of block.markers)
+        rows.push(`<div class="split-row"><div class="split-meta meta">${html(marker.raw)}</div></div>`);
+      index = block.next;
+      continue;
+    }
+    if (line.kind === "del") {
+      rows.push(`<div class="split-row">${splitCell(line, "left", selectable)}${splitCell(null, "right", selectable)}</div>`);
+      index++;
       continue;
     }
     if (line.kind === "add") {

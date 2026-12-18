@@ -1007,3 +1007,13 @@ body[data-theme] .repository-bar .toolbar-icon:hover:not(:disabled) {
 @media (prefers-reduced-motion: reduce) {
   .content-outgoing { opacity: 1; }
 }
+
+.inline-diff-add,
+.inline-diff-del {
+  color: inherit;
+  border-radius: 2px;
+  box-decoration-break: clone;
+}
+
+.inline-diff-add { background: color-mix(in srgb, var(--green) 34%, transparent); }
+.inline-diff-del { background: color-mix(in srgb, var(--red) 34%, transparent); }

@@ -668,6 +668,46 @@ async function verifyInterfaceMotion() {
   return { animatedRemoval: true, noninteractiveGhosts: true, stableStagingRows: true, reducedMotion: true, rapidReopen: true };
 }
 
+async function verifyInlineDiff() {
+  const repo = fixture("inline diff");
+  const name = "example.txt";
+  write(repo, name, "Helo world\nunchanged\n-- café\na\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", "Before inline edits");
+  git(repo, "switch", "-c", "inline");
+  write(repo, name, "Hello World\nunchanged\n++ café\nb\n");
+  await open(repo);
+  const checkMarks = async (target) => {
+    assert.deepEqual(await target.locator("mark.inline-diff-del").allTextContents(), ["w", "--", "a"]);
+    assert.deepEqual(await target.locator("mark.inline-diff-add").allTextContents(), ["l", "W", "++", "b"]);
+  };
+  for (const mode of ["unified", "split"]) {
+    await page.locator(`#${mode}Mode`).click();
+    await file(name);
+    await page.waitForFunction((mode) => document.querySelector("#diffView").dataset.layout === mode, mode);
+    await checkMarks(page.locator("#diffView"));
+  }
+  await page.locator("#diffView .split-select.add [data-diff-select]").first().click();
+  await ready();
+  assert.match(git(repo, "diff", "--cached"), /Hello World/);
+  assert.match(git(repo, "diff", "--", name), /\+\+ café/);
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", "After inline edits");
+  await refresh();
+  await page.locator('[data-tab="history"]').click();
+  await page.locator("#commitDiffView mark.inline-diff-add").first().waitFor();
+  await checkMarks(page.locator("#commitDiffView"));
+
+  const review = await page.context().newPage();
+  try {
+    await review.goto(new URL("/compare?base=main&head=inline", url).href);
+    await review.locator("#reviewDiff mark.inline-diff-add").first().waitFor();
+    await checkMarks(review.locator("#reviewDiff"));
+  } finally {
+    await review.close();
+  }
+}
+
 async function verifyContentHandoffs() {
   const repo = fixture("content handoffs");
   const first = "file with spaces.txt";
@@ -992,6 +1032,10 @@ async function main() {
     await check("Modern minimal appearance, local Lucide icons, accessible controls and reduced motion", () => verifyAppearance(repo));
     return;
   }
+  if (process.argv.includes("--inline-diff-only")) {
+    await check("Character-level diff highlighting in Changes, History and Branch Review", verifyInlineDiff);
+    return;
+  }
   if (process.argv.includes("--motion-only")) {
     await check("Safe interface entrances, removals and rapid reopening", verifyInterfaceMotion);
     await check("Diff and history handoffs retain the outgoing content", verifyContentHandoffs);
@@ -1049,6 +1093,7 @@ async function main() {
   await check("Modern minimal appearance, local Lucide icons, accessible controls and reduced motion", () => verifyAppearance(repo));
   await check("Safe interface entrances, removals and rapid reopening", verifyInterfaceMotion);
   await check("Diff and history handoffs retain the outgoing content", verifyContentHandoffs);
+  await check("Character-level diff highlighting in Changes, History and Branch Review", verifyInlineDiff);
   await check("Visible progress for delayed requests with safe cleanup", verifyLoadingProgress);
   await check("Complete diff survives individual checkbox stage and unstage", verifyCompleteLineReview);
   await check("Diff rows paint eagerly during scrolling", verifyEagerDiffScrolling);

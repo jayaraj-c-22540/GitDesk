@@ -412,9 +412,11 @@ function parseDiff(text) {
   let newNo = 0;
   let additions = 0;
   let deletions = 0;
+  let inHunk = false;
   const lines = [];
   const rawLines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
   for (const raw of rawLines) {
+    if (raw.startsWith("diff ")) inHunk = false;
     let kind = "context";
     let left = "";
     let right = "";
@@ -424,9 +426,9 @@ function parseDiff(text) {
       oldNo = Number(hunk[1]);
       newNo = Number(hunk[2]);
       kind = "hunk";
+      inHunk = true;
     } else if (
-      raw.startsWith("+++ ") ||
-      raw.startsWith("--- ") ||
+      (!inHunk && (raw.startsWith("+++ ") || raw.startsWith("--- "))) ||
       raw.startsWith("diff ") ||
       raw.startsWith("index ") ||
       raw.startsWith("new file") ||
@@ -458,12 +460,13 @@ function parseDiff(text) {
   return { lines, additions, deletions };
 }
 
-function highlightCode(raw) {
+function highlightCode(raw, ranges, kind, prefixLength = 0) {
+  const paint = window.gitdeskInlineDiff.painter(raw, ranges, kind, html, prefixLength);
   const pattern = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*$|\/\*.*?\*\/|\b(?:break|case|catch|class|const|continue|default|defer|do|else|enum|export|extends|false|finally|for|func|function|go|if|import|in|interface|let|map|new|null|package|private|protected|public|range|return|select|static|struct|switch|this|throw|true|try|type|var|while)\b|\b\d+(?:\.\d+)?\b)/gm;
   let output = "";
   let offset = 0;
   for (const match of raw.matchAll(pattern)) {
-    output += html(raw.slice(offset, match.index));
+    output += paint(offset, match.index);
     const value = match[0];
     const className =
       value.startsWith("//") || value.startsWith("/*")
@@ -473,23 +476,24 @@ function highlightCode(raw) {
           : /^\d/.test(value)
             ? "syntax-number"
             : "syntax-keyword";
-    output += `<span class="${className}">${html(value)}</span>`;
+    output += `<span class="${className}">${paint(match.index, match.index + value.length)}</span>`;
     offset = match.index + value.length;
   }
-  return output + html(raw.slice(offset));
+  return output + paint(offset, raw.length);
 }
 
 function renderUnified(parsed) {
+  const { ranges } = window.gitdeskInlineDiff.prepare(parsed.lines);
   return `<div class="diff-table">${parsed.lines
     .filter((line) => line.visible !== false)
     .map(
       (line) =>
-        `<div class="diff-line ${line.kind}"><span class="line-no">${line.left}</span><span class="line-no">${line.right}</span><span class="line-code">${highlightCode(line.raw)}</span></div>`,
+        `<div class="diff-line ${line.kind}"><span class="line-no">${line.left}</span><span class="line-no">${line.right}</span><span class="line-code">${highlightCode(line.raw, ranges.get(line), line.kind, 1)}</span></div>`,
     )
     .join("")}</div>`;
 }
 
-function splitCell(line, side) {
+function splitCell(line, side, ranges) {
   if (!line) return '<span class="split-no blank"></span><span class="split-code blank"></span>';
   const number = side === "left" ? line.left : line.right;
   const source = ["add", "del"].includes(line.kind)
@@ -497,10 +501,11 @@ function splitCell(line, side) {
     : line.raw.startsWith(" ")
       ? line.raw.slice(1)
       : line.raw;
-  return `<span class="split-no ${line.kind}">${number}</span><span class="split-code ${line.kind}">${highlightCode(source)}</span>`;
+  return `<span class="split-no ${line.kind}">${number}</span><span class="split-code ${line.kind}">${highlightCode(source, ranges, line.kind)}</span>`;
 }
 
 function renderSplit(parsed) {
+  const { ranges, blocks } = window.gitdeskInlineDiff.prepare(parsed.lines);
   const rows = [];
   for (let index = 0; index < parsed.lines.length; ) {
     const line = parsed.lines[index];
@@ -511,15 +516,21 @@ function renderSplit(parsed) {
       index += 1;
       continue;
     }
-    if (line.kind === "del") {
-      const removed = [];
-      const added = [];
-      while (parsed.lines[index]?.kind === "del") removed.push(parsed.lines[index++]);
-      while (parsed.lines[index]?.kind === "add") added.push(parsed.lines[index++]);
-      const count = Math.max(removed.length, added.length);
-      for (let pair = 0; pair < count; pair += 1) {
-        rows.push(`<div class="split-row">${splitCell(removed[pair], "left")}${splitCell(added[pair], "right")}</div>`);
+    const block = blocks.get(line);
+    if (block) {
+      for (const [before, after] of block.rows) {
+        rows.push(
+          `<div class="split-row">${splitCell(before, "left", ranges.get(before))}${splitCell(after, "right", ranges.get(after))}</div>`,
+        );
       }
+      for (const marker of block.markers)
+        rows.push(`<div class="split-row"><div class="split-meta meta">${html(marker.raw)}</div></div>`);
+      index = block.next;
+      continue;
+    }
+    if (line.kind === "del") {
+      rows.push(`<div class="split-row">${splitCell(line, "left")}${splitCell(null, "right")}</div>`);
+      index++;
       continue;
     }
     if (line.kind === "add") {
