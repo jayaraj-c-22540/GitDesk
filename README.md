@@ -19,6 +19,63 @@ default-branch updates, pull-request previews, and synchronization status.
 Advanced operations are available through the Repository, Branch, and Actions
 menus and the Operations drawer. `Ctrl+K` opens the command palette.
 
+Changed files open in **All changes** view. Individual checkboxes reflect the
+real Git index: checking or unchecking one line keeps the other staged and
+working changes visible and preserves the scroll position. The diff-view button
+can explicitly switch between All changes, Staged, and Working tree when both
+sides exist. Changes present only in the index are shown in a separate labeled
+section rather than silently omitted. Nested/submodule and file-type-changing
+patches use file-level staging with an explanation in the diff workspace.
+Oversized diffs show a preview limit message and remain available for whole-file
+staging. Open the file in an editor or use Git in a terminal to inspect the full
+change.
+
+Diff rows are laid out eagerly, not deferred until scrolling. Temporary drag
+highlighting is separate from staged checkbox state and does not change the
+index until a staging action is applied. Index-only updates reuse unchanged
+diff rows instead of rebuilding the review.
+
+The interface uses a modern minimal appearance with quieter toolbars, clearer
+spacing, shorter helper text, and consistent locally bundled Lucide icons.
+The GitHub Desktop-style palette uses neutral gray surfaces, blue primary
+actions and selections, and red/green diffs while retaining GitDesk's identity.
+Light mode keeps a dark repository toolbar above the light workspace.
+Dark, light, and system themes share the same design tokens in
+`internal/app/web/appearance.css`, including the separate branch-review window.
+Menus, dialogs, drawers, tabs, commit options, and notifications have short
+entrance/exit transitions. Newly appearing files fade in and removed files
+collapse out; visual removal copies are noninteractive and excluded from live
+file counts. Filtering and staging do not replay file entrance animations.
+Reduced-motion preferences finish transitions immediately. Diff rows and line
+controls remain eager and immediate during scrolling and bulk selection.
+
+Slower requests display labeled indeterminate progress bars in the relevant
+history/diff pane, dialog, drawer or branch-review workspace, plus an application
+progress strip. Indicators appear after 120 ms to avoid flashing on fast actions.
+They clear on success and error and respect reduced-motion preferences. Clone,
+fetch, and push display Git’s live progress in the status bar and in the active
+dialog. The initial connection phase can include authentication. Transfer and
+checkout percentages appear as Git reports them. Background fingerprint polling
+and quiet metadata refreshes do not interrupt the UI.
+
+The palette references GitHub Desktop's public
+[default theme](https://github.com/desktop/desktop/blob/development/app/styles/_variables.scss)
+and [dark theme](https://github.com/desktop/desktop/blob/development/app/styles/themes/_dark.scss)
+with Primer gray/blue colors. This is a color-theme adaptation, not a
+pixel-identical reproduction or a GitHub-branded application.
+
+When switching away from a branch with uncommitted work, GitDesk asks whether to **Bring changes** to the destination branch or **Leave them here**. Leaving changes saves them as a branch-local stash without automatically restoring them later. When that branch is checked out again, the Changes view shows **View stash**. Saved changes open in the main review workspace, with a scrollable changed-file list and per-file diff just like commit inspection, then can be explicitly restored or discarded.
+
+### Version 0.5.2 rewritten-history push recovery
+
+- Treats an upstream relationship with both local-only and remote-only commits as **diverged** instead of automatically pulling.
+- **Resolve divergence** shows separate lists of local-only and upstream-only
+  commits, with merge, rebase, and force-push choices.
+- **Force push with lease** shows the exact destination branch and the commits
+  that would leave its history. The lease requires the reviewed remote commit.
+- **Branch review** restores the selected file and viewed markers when you reopen
+  the same comparison. A file whose diff changes needs review again.
+
 ### Version 0.5.1 responsive three-state staging
 
 - Uses explicit empty, minus, and check-mark file controls for unstaged, partially
@@ -137,6 +194,7 @@ menus and the Operations drawer. `Ctrl+K` opens the command palette.
 - Fetch one or all remotes with pruning and tags
 - Pull with merge, rebase, or fast-forward-only mode
 - Push normally or with `--force-with-lease`
+- Detect ahead+behind divergence after rewritten published commits and offer safe force-with-lease recovery instead of auto-pulling
 - Show upstream, ahead, and behind state
 - Detect the primary remote, browser URL, and default branch
 - Fetch and merge or rebase the latest default branch into the current branch
@@ -207,6 +265,12 @@ make build
 
 `bin/gitdesk` is the supported launcher. It is a statically linked Go bootstrap that starts the WebKit-enabled Go binary at `bin/gitdesk-native` after removing inherited Snap Core20 loader variables. Being static is important: it lets the bootstrap run even when `LD_LIBRARY_PATH` points at an incompatible Snap glibc. This prevents errors such as `libpthread.so.0: undefined symbol: __libc_pthread_init, version GLIBC_PRIVATE` when GitDesk is started from a terminal or editor installed as a Snap. The bootstrap preserves the display, Wayland/X11, D-Bus, user, and desktop-session variables needed by WebKitGTK.
 
+The launcher also removes inherited `GSETTINGS_SCHEMA_DIR` and GDK Pixbuf loader
+overrides and Snap entries from `XDG_DATA_DIRS`, retaining host and custom
+non-Snap data directories. This prevents host GTK from loading incompatible Snap
+settings schemas or image loaders and crashing with missing schema keys such as
+`antialiasing` or foreign glibc errors.
+
 The Makefile places Go's temporary build files under `.tmp/go-build`. This also supports Ubuntu systems where `/tmp` is mounted with the `noexec` security option; otherwise `go test` can fail with `fork/exec /tmp/go-build...: permission denied` even when compilation succeeds. Native build and test commands also remove inherited foreign GTK/glibc loader paths.
 
 Install system-wide:
@@ -238,6 +302,111 @@ Python Playwright package, then run:
 ```bash
 make test-ui
 ```
+
+For the broader disposable-repository UI workflow audit (including local remote
+sync, branch review, history tools, conflict handling, and measured large-diff
+responsiveness), install Node Playwright in the ignored test directory:
+
+```bash
+npm install --prefix .tmp/qa-browser --no-audit --no-fund playwright
+NODE_PATH="$PWD/.tmp/qa-browser/node_modules" \
+  make test-ui-workflows BUILD_DIR="$PWD/.tmp/qa-bin"
+```
+
+Set `CHROMIUM` to an installed Chromium executable, or install the browser with
+`.tmp/qa-browser/node_modules/.bin/playwright install chromium`. Results are saved
+to `.tmp/workflows-results.json`; failures also produce screenshots. Tests isolate
+HOME and Git configuration and never push to real hosting services. GitHub CLI
+contracts use a local fixture, not an authenticated account. See
+[the detailed audit](docs/UI-AUDIT-2026-10-30.md) for coverage and limitations.
+
+The 2,000-line performance regression requires wrapped diff rendering below
+200 ms and bulk-selection feedback below 100 ms; unwrapped bulk-selection
+feedback must stay below 150 ms. It also checks unified/split layouts, long-line
+wrapping, and staging after scrolling to the last line. To run only this probe:
+
+```bash
+NODE_PATH="$PWD/.tmp/qa-browser/node_modules" \
+  node tests/workflows-ui.js .tmp/qa-bin/gitdesk-headless \
+  .tmp/diff-performance.json --performance-only
+```
+
+The render probe measures actual pointer input to two-frame browser readiness;
+automation round-trip overhead is recorded separately. It also verifies complete
+reviews, real index state, and eager row visibility rather than only DOM counts.
+
+The history probe uses 1,001 commits and separately measures list loading,
+commit metadata, the first diff, file switching, pagination and search. History
+list/selection feedback must stay below 100 ms; initial metadata and the first
+large diff have 150 ms and 200 ms limits. It also checks that selecting a commit
+preserves the history rows and scroll position:
+
+```bash
+NODE_PATH="$PWD/.tmp/qa-browser/node_modules" \
+  node tests/workflows-ui.js .tmp/qa-bin/gitdesk-headless \
+  .tmp/history-performance.json --history-performance-only
+```
+
+For appearance-only checks (dark/light/system themes, 1024/1440 px layouts,
+primary/secondary text contrast, named icon-only controls, local icon loading,
+bulk staging alignment, and reduced motion):
+
+```bash
+NODE_PATH="$PWD/.tmp/qa-browser/node_modules" \
+  node tests/workflows-ui.js .tmp/qa-bin/gitdesk-headless \
+  .tmp/appearance-results.json --appearance-only
+```
+
+For the reported scrolling/checkbox regressions only:
+
+```bash
+NODE_PATH="$PWD/.tmp/qa-browser/node_modules" \
+  node tests/workflows-ui.js .tmp/qa-bin/gitdesk-headless \
+  .tmp/diff-regressions.json --diff-regressions-only
+```
+
+For delayed-request loading feedback, failure cleanup, stale-response ownership,
+and reduced-motion checks:
+
+```bash
+NODE_PATH="$PWD/.tmp/qa-browser/node_modules" \
+  node tests/workflows-ui.js .tmp/qa-bin/gitdesk-headless \
+  .tmp/loading-results.json --loading-only
+```
+
+For focused validation in the **actual installed WebKitGTK engine**, with a
+desktop display and the native build dependencies available:
+
+```bash
+NODE_PATH="$PWD/.tmp/qa-browser/node_modules" \
+  make test-native-diff BUILD_DIR="$PWD/.tmp/qa-bin"
+```
+
+This opens an isolated native test window, validates 3,000 changed lines in
+unified/split and wrapped/unwrapped modes, checks stable scrolling and exact
+single-line staging, captures `.tmp/native-complete-diff.png`, and closes the
+window automatically. The native harness uses the same embedded UI and API;
+it does not replace broader manual native-window acceptance testing.
+
+### Local icon assets
+
+The embedded icon sprite is generated from **lucide-static 1.65.0**, distributed
+under ISC and, for Feather-derived icons, MIT. The complete notices are bundled
+in `internal/app/web/lucide-license.txt`, accessible from About, and copied into
+release archives as `LUCIDE-LICENSE.txt`. Icons require no CDN, icon font, runtime
+JavaScript library, or network access.
+
+To regenerate the pinned 50-symbol sprite:
+
+```bash
+mkdir -p .tmp/vendor-icons
+npm pack lucide-static@1.65.0 --pack-destination .tmp/vendor-icons
+tar -xzf .tmp/vendor-icons/lucide-static-1.65.0.tgz -C .tmp/vendor-icons
+node scripts/vendor-icons.mjs .tmp/vendor-icons/package
+```
+
+The generator verifies the package name and version and preserves all required
+license notices. Do not edit the generated sprite by hand.
 
 ## Project structure
 

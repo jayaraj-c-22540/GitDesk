@@ -162,6 +162,7 @@ def wait_for_row_state(page: Page, path: str, expected: str, timeout: int = 10_0
         arg={"path": path, "expected": expected},
         timeout=timeout,
     )
+    page.wait_for_function("() => !document.body.classList.contains('is-busy')", timeout=timeout)
 
 
 def wait_for_scope(page: Page, scope: str) -> None:
@@ -358,19 +359,11 @@ def run_ui_test(binary: Path, chromium: str, screenshot: Path) -> dict[str, Any]
                     raise AssertionError(
                         f"expected two independently stageable additions, got {selectors.count()}"
                     )
-                selection_start = time.perf_counter()
-                selectors.first.click()
-                page.wait_for_function(
-                    "() => document.querySelector('#partialStageButton')?.disabled === false"
-                )
-                metrics["single_line_selection_ms"] = round(
-                    (time.perf_counter() - selection_start) * 1000, 2
-                )
                 network_start = len(network_urls)
                 stage_start = time.perf_counter()
-                page.locator("#partialStageButton").click()
+                selectors.first.click()
                 wait_for_row_state(page, paths["line"], "partial")
-                metrics["partial_stage_roundtrip_ms"] = round(
+                metrics["single_click_partial_stage_ms"] = round(
                     (time.perf_counter() - stage_start) * 1000, 2
                 )
                 stage_requests = [urlparse(value).path for value in network_urls[network_start:]]
@@ -386,6 +379,10 @@ def run_ui_test(binary: Path, chromium: str, screenshot: Path) -> dict[str, Any]
                 if porcelain_xy(repo, paths["line"]) != "MM":
                     raise AssertionError("one-line partial stage did not produce XY=MM")
                 assert_stage_visual(row_info(page, paths["line"]), "partial")
+                if page.locator("#diffView [data-diff-select]").count() != 2:
+                    raise AssertionError("partial staging hid the remaining diff lines")
+                if "SECOND WORKING LINE" not in page.locator("#diffView").inner_text():
+                    raise AssertionError("the unstaged change disappeared after checking one line")
 
                 # The exact regression: a file with only one staged line must be
                 # visible in both Staged and Working scopes.
@@ -423,10 +420,6 @@ def run_ui_test(binary: Path, chromium: str, screenshot: Path) -> dict[str, Any]
                 click_file(page, paths["line"])
                 page.locator("#diffView [data-diff-select]").first.wait_for()
                 page.locator("#diffView [data-diff-select]").first.click()
-                page.wait_for_function(
-                    "() => document.querySelector('#partialStageButton')?.disabled === false"
-                )
-                page.locator("#partialStageButton").click()
                 wait_for_row_state(page, paths["line"], "partial")
                 if porcelain_xy(repo, paths["line"]) != "MM":
                     raise AssertionError("one-line partial unstage did not produce XY=MM")
@@ -438,41 +431,33 @@ def run_ui_test(binary: Path, chromium: str, screenshot: Path) -> dict[str, Any]
                 screenshot.parent.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(screenshot), full_page=True)
 
-                # Exercise hundreds of line toggles in one frame. This catches
-                # the former O(lines × DOM) scan that caused visible selection
-                # hangs on large diffs.
+                # Large diffs must remain readable and render their per-line staging
+                # controls without wrapping or overlap. Clicking now performs a real
+                # Git operation, so this regression measures layout rather than
+                # synthetic multi-selection dispatch.
                 click_file(page, paths["large"])
                 page.wait_for_function(
                     "() => document.querySelectorAll('#diffView [data-diff-select]').length >= 600"
                 )
                 performance = page.evaluate(
                     """
-                    async () => {
-                      const buttons = [...document.querySelectorAll('#diffView [data-diff-select]')]
-                        .slice(0, 500);
-                      const start = performance.now();
-                      for (const button of buttons) button.click();
-                      const dispatch = performance.now() - start;
-                      await new Promise(requestAnimationFrame);
-                      await new Promise(requestAnimationFrame);
-                      const total = performance.now() - start;
-                      const selected = document.querySelectorAll(
-                        '#diffView [data-diff-select].selected'
-                      ).length;
-                      return {count: buttons.length, selected, dispatch, total};
+                    () => {
+                      const buttons = [...document.querySelectorAll('#diffView [data-diff-select]')];
+                      const sample = buttons.slice(0, 500);
+                      const bad = sample.filter((button) => {
+                        const rect = button.getBoundingClientRect();
+                        return rect.width < 24 || rect.height < 22;
+                      }).length;
+                      const bar = document.querySelector('#lineStageBar')?.getBoundingClientRect();
+                      return {count: sample.length, bad, barHeight: bar?.height || 0};
                     }
                     """
                 )
-                metrics["bulk_line_selection"] = {
-                    "count": performance["count"],
-                    "selected": performance["selected"],
-                    "dispatch_ms": round(performance["dispatch"], 2),
-                    "painted_ms": round(performance["total"], 2),
-                }
-                if performance["count"] != 500 or performance["selected"] != 500:
-                    raise AssertionError(f"large selection did not update all controls: {performance!r}")
-                if performance["dispatch"] > 750 or performance["total"] > 1500:
-                    raise AssertionError(f"line selection remains unreasonably slow: {performance!r}")
+                metrics["large_diff_controls"] = performance
+                if performance["count"] != 500 or performance["bad"] != 0:
+                    raise AssertionError(f"large diff staging controls overlap or collapse: {performance!r}")
+                if performance["barHeight"] > 58:
+                    raise AssertionError(f"partial staging bar wrapped unexpectedly: {performance!r}")
 
                 # The mixed bulk control stages only remaining working changes;
                 # once every visible file is fully staged it becomes a check and

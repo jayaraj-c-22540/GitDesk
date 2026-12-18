@@ -35,6 +35,7 @@ var webFiles embed.FS
 type App struct {
 	mu        sync.RWMutex
 	opMu      sync.Mutex
+	progress  sync.Map
 	logger    *log.Logger
 	store     *store.Store
 	token     string
@@ -143,9 +144,12 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/commit", a.getCommit)
 	mux.HandleFunc("GET /api/commit-range", a.getCommitRange)
 	mux.HandleFunc("GET /api/compare", a.getCompare)
+	mux.HandleFunc("POST /api/compare/review", a.saveReview)
 	mux.HandleFunc("GET /api/compare/diff", a.getCompareDiff)
 	mux.HandleFunc("POST /api/commit", a.commit)
 	mux.HandleFunc("POST /api/action", a.action)
+	mux.HandleFunc("GET /api/progress", a.getProgress)
+	mux.HandleFunc("GET /api/divergence", a.getDivergence)
 	mux.HandleFunc("GET /api/pull-requests", a.pullRequests)
 	mux.HandleFunc("GET /api/github/repositories", a.githubRepositories)
 	mux.HandleFunc("POST /api/preferences", a.preferences)
@@ -442,8 +446,10 @@ func (a *App) cloneRepository(w http.ResponseWriter, r *http.Request) {
 	if req.RecurseSubmodules {
 		args = append(args, "--recurse-submodules")
 	}
-	args = append(args, req.URL, target)
-	if _, err := (gitx.Runner{Dir: parent}).Run(args...); err != nil {
+	args = append(args, "--", req.URL, target)
+	progress, finishProgress := a.trackProgress(r.Header.Get("X-GitDesk-Progress"))
+	defer finishProgress()
+	if _, err := (gitx.Runner{Dir: parent, Progress: progress}).Run(args...); err != nil {
 		writeGitError(w, err)
 		return
 	}
@@ -493,6 +499,15 @@ func (a *App) getDiff(w http.ResponseWriter, r *http.Request) {
 	last := r.URL.Query().Get("to")
 	staged := r.URL.Query().Get("staged") == "true"
 	whitespace := r.URL.Query().Get("whitespace") == "true"
+	if r.URL.Query().Get("review") == "true" && commit == "" && first == "" && last == "" {
+		review, err := runner.ReviewDiff(path, whitespace)
+		if err != nil {
+			writeDiffError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, review)
+		return
+	}
 	var out string
 	if first != "" || last != "" {
 		if first == "" || last == "" {
@@ -504,7 +519,7 @@ func (a *App) getDiff(w http.ResponseWriter, r *http.Request) {
 		out, err = runner.Diff(path, commit, staged, whitespace)
 	}
 	if err != nil {
-		writeGitError(w, err)
+		writeDiffError(w, err)
 		return
 	}
 	writeJSON(w, 200, map[string]string{"diff": out})
@@ -584,12 +599,41 @@ func (a *App) getCompare(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error(), "NO_REPOSITORY")
 		return
 	}
-	result, err := runner.Compare(r.URL.Query().Get("base"), r.URL.Query().Get("head"))
+	base, head := r.URL.Query().Get("base"), r.URL.Query().Get("head")
+	review := a.store.Review(runner.Dir, base, head)
+	result, err := runner.Compare(base, head)
 	if err != nil {
 		writeGitError(w, err)
 		return
 	}
-	writeJSON(w, 200, result)
+	versions := make(map[string]string, len(result.Files))
+	for _, file := range result.Files {
+		versions[file.Path] = file.Version
+	}
+	stale := make(map[string]string)
+	for path, version := range review.Viewed {
+		if versions[path] == "" || versions[path] != version {
+			stale[path] = version
+			delete(review.Viewed, path)
+		}
+	}
+	if len(stale) != 0 {
+		err := a.store.UpdateReview(runner.Dir, result.Base, result.Head, func(saved *store.Review) {
+			for path, version := range stale {
+				if saved.Viewed[path] == version {
+					delete(saved.Viewed, path)
+				}
+			}
+		})
+		if err != nil && a.logger != nil {
+			a.logger.Printf("clear outdated review markers: %v", err)
+		}
+	}
+	writeJSON(w, 200, struct {
+		gitx.Comparison
+		Repository string       `json:"repository"`
+		Review     store.Review `json:"review"`
+	}{result, runner.Dir, review})
 }
 
 func (a *App) getCompareDiff(w http.ResponseWriter, r *http.Request) {
@@ -610,7 +654,7 @@ func (a *App) getCompareDiff(w http.ResponseWriter, r *http.Request) {
 		contextLines,
 	)
 	if err != nil {
-		writeGitError(w, err)
+		writeDiffError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"diff": out})
@@ -719,6 +763,9 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	progress, finishProgress := a.trackProgress(r.Header.Get("X-GitDesk-Progress"))
+	defer finishProgress()
+	runner.Progress = progress
 	var out string
 	if strings.HasPrefix(req.Name, "gh-") {
 		out, err = a.performGitHub(runner, req)
@@ -726,6 +773,10 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		out, err = a.perform(runner, req)
 	}
 	if err != nil {
+		if errors.Is(err, gitx.ErrDiffPreviewLimit) {
+			writeJSON(w, http.StatusOK, map[string]string{"output": "", "notice": err.Error()})
+			return
+		}
 		writeGitError(w, err)
 		return
 	}
@@ -763,10 +814,10 @@ func actionNeedsExclusiveOperation(name string) bool {
 
 func actionUsesIndex(name string) bool {
 	switch name {
-	case "stage", "unstage", "discard", "conflict-use-ours", "conflict-use-theirs", "conflict-mark-resolved",
+	case "resolve-divergence", "stage", "unstage", "discard", "conflict-use-ours", "conflict-use-theirs", "conflict-mark-resolved",
 		"discard-all", "stage-all", "unstage-all", "apply-patch", "pull", "update-from-default",
 		"branch-create", "branch-switch", "checkout-commit", "merge", "rebase", "operation-continue", "operation-abort",
-		"stash-save", "stash-apply", "stash-pop", "undo-commit", "amend-message", "revert-commit", "cherry-pick",
+		"stash-save", "stash-apply", "stash-pop", "stash-restore", "stash-drop", "branch-stash-restore", "branch-stash-discard", "undo-commit", "amend-message", "revert-commit", "cherry-pick",
 		"reset", "squash-last", "reorder-commits", "submodule-update", "lfs-pull", "gh-pr-checkout":
 		return true
 	default:
@@ -809,7 +860,7 @@ func (a *App) performGitHub(g gitx.Runner, q actionRequest) (string, error) {
 		if err := gitx.ValidateRef(q.Ref); err != nil {
 			return "", err
 		}
-		args = []string{"pr", "checks", q.Ref, "--rerun-failed"}
+		return a.rerunFailedChecks(g, q.Ref)
 	case "gh-pr-view":
 		if err := gitx.ValidateRef(q.Ref); err != nil {
 			return "", err
@@ -823,10 +874,14 @@ func (a *App) performGitHub(g gitx.Runner, q actionRequest) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported GitHub action %q", q.Name)
 	}
+	return runGitHub(g.Dir, args...)
+}
+
+func runGitHub(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", args...)
-	cmd.Dir = g.Dir
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1")
 	output, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
@@ -838,28 +893,84 @@ func (a *App) performGitHub(g gitx.Runner, q actionRequest) (string, error) {
 	return string(output), nil
 }
 
+func (a *App) rerunFailedChecks(g gitx.Runner, ref string) (string, error) {
+	output, err := runGitHub(g.Dir, "pr", "view", ref, "--json", "statusCheckRollup")
+	if err != nil {
+		return "", err
+	}
+	var pr struct {
+		Checks []struct {
+			Conclusion string `json:"conclusion"`
+			DetailsURL string `json:"detailsUrl"`
+		} `json:"statusCheckRollup"`
+	}
+	if err := json.Unmarshal([]byte(output), &pr); err != nil {
+		return "", fmt.Errorf("read pull-request checks: %w", err)
+	}
+	seen := map[string]bool{}
+	var outputs []string
+	for _, check := range pr.Checks {
+		switch check.Conclusion {
+		case "FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
+		default:
+			continue
+		}
+		link, err := url.Parse(check.DetailsURL)
+		if err != nil || link.Scheme != "https" || link.Hostname() == "" {
+			continue
+		}
+		parts := strings.Split(strings.Trim(link.Path, "/"), "/")
+		if len(parts) < 5 || parts[2] != "actions" || parts[3] != "runs" {
+			continue
+		}
+		if runID, err := strconv.ParseUint(parts[4], 10, 64); err != nil || runID == 0 {
+			continue
+		}
+		repo := link.Hostname() + "/" + parts[0] + "/" + parts[1]
+		key := repo + "/" + parts[4]
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out, err := runGitHub(g.Dir, "run", "rerun", parts[4], "--failed", "--repo", repo)
+		if err != nil {
+			return "", fmt.Errorf("rerun %s: %w", key, err)
+		}
+		outputs = append(outputs, out)
+	}
+	if len(outputs) == 0 {
+		return "", errors.New("no failed GitHub Actions runs can be rerun; open the pull request to retry external checks")
+	}
+	return strings.Join(outputs, "\n"), nil
+}
+
 func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 	refOK := func() error { return gitx.ValidateRef(q.Ref) }
 	targetOK := func() error { return gitx.ValidateRef(q.Target) }
 	switch q.Name {
-	case "stage":
-		args, e := gitx.PathsArgs([]string{"add"}, q.Paths)
-		if e != nil {
-			return "", e
+	case "stage", "unstage":
+		paths, err := renamedActionPaths(g, q.Paths)
+		if err != nil {
+			return "", err
 		}
-		return g.Run(args...)
-	case "unstage":
-		prefix := []string{"reset", "HEAD"}
-		if _, err := g.Run("rev-parse", "--verify", "HEAD"); err != nil {
-			prefix = []string{"rm", "--cached", "-r"}
+		prefix := []string{"add"}
+		if q.Name == "unstage" {
+			prefix = []string{"reset", "HEAD"}
+			if _, err := g.Run("rev-parse", "--verify", "HEAD"); err != nil {
+				prefix = []string{"rm", "--cached", "-r"}
+			}
 		}
-		args, e := gitx.PathsArgs(prefix, q.Paths)
+		args, e := gitx.PathsArgs(prefix, paths)
 		if e != nil {
 			return "", e
 		}
 		return g.Run(args...)
 	case "discard":
-		return a.discardPaths(g, q.Paths)
+		paths, err := renamedActionPaths(g, q.Paths)
+		if err != nil {
+			return "", err
+		}
+		return a.discardPaths(g, paths)
 	case "conflict-use-ours", "conflict-use-theirs":
 		if err := gitx.ValidatePath(q.Path); err != nil {
 			return "", err
@@ -905,6 +1016,15 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		if q.Patch == "" {
 			return "", errors.New("patch is required")
 		}
+		if expected := q.Options["reviewFingerprint"]; expected != "" {
+			current, err := g.Fingerprint()
+			if err != nil {
+				return "", err
+			}
+			if current != expected {
+				return "", errors.New("repository changed since this diff was loaded; refresh and try again")
+			}
+		}
 		args := []string{"apply", "--recount", "--unidiff-zero", "--whitespace=nowarn"}
 		if q.Mode == "staged" {
 			args = append(args, "--cached")
@@ -915,6 +1035,8 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 			args = append(args, "--reverse")
 		}
 		return g.RunInput([]byte(q.Patch), args...)
+	case "resolve-divergence":
+		return resolveDivergence(g, q)
 	case "fetch":
 		if q.Remote == "" {
 			return g.Run("fetch", "--all", "--prune", "--tags")
@@ -1002,8 +1124,11 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		if e := refOK(); e != nil {
 			return "", e
 		}
+		if q.Mode != "" && q.Mode != "bring" && q.Mode != "leave" {
+			return "", errors.New("invalid branch-switch mode")
+		}
 		_, remoteErr := g.Run("show-ref", "--verify", "refs/remotes/"+q.Ref)
-		return g.SwitchBranch(q.Ref, remoteErr == nil)
+		return g.SwitchBranch(q.Ref, remoteErr == nil, q.Mode)
 	case "checkout-commit":
 		if e := refOK(); e != nil {
 			return "", e
@@ -1095,6 +1220,50 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 			return "", e
 		}
 		return g.Run("stash", verb, q.Ref)
+	case "stash-restore":
+		if e := refOK(); e != nil {
+			return "", e
+		}
+		// Restore the stash exactly, including its index state. This is used by
+		// the manual Stash workflow; branch-switch managed stashes continue to
+		// use the guarded branch-stash-restore path below.
+		return g.Run("stash", "pop", "--index", q.Ref)
+	case "stash-files":
+		if e := refOK(); e != nil {
+			return "", e
+		}
+		return g.Run("stash", "show", "--name-status", "-z", "--include-untracked", q.Ref)
+	case "stash-file-preview":
+		return g.StashDiff(q.Ref, q.Path)
+	case "branch-stash-files":
+		if e := refOK(); e != nil {
+			return "", e
+		}
+		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
+			return "", err
+		}
+		return g.Run("stash", "show", "--name-status", "-z", "--include-untracked", q.Ref)
+	case "branch-stash-file-preview":
+		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
+			return "", err
+		}
+		return g.StashDiff(q.Ref, q.Path)
+	case "branch-stash-restore":
+		if e := refOK(); e != nil {
+			return "", e
+		}
+		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
+			return "", err
+		}
+		return g.Run("stash", "pop", "--index", q.Ref)
+	case "branch-stash-discard":
+		if e := refOK(); e != nil {
+			return "", e
+		}
+		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
+			return "", err
+		}
+		return g.Run("stash", "drop", q.Ref)
 	case "tag-create":
 		if e := refOK(); e != nil {
 			return "", e
@@ -1243,7 +1412,7 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		if _, err := g.Run("rev-parse", "--verify", base); err != nil {
 			return "", errors.New("the branch does not contain that many parent commits")
 		}
-		backup := "gitdesk-backup-" + time.Now().Format("20060102-150405")
+		backup := "gitdesk-backup-" + time.Now().Format("20060102-150405.000000000")
 		if _, err := g.Run("branch", backup, "HEAD"); err != nil {
 			return "", err
 		}
@@ -1267,18 +1436,43 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		if status, err := g.Run("status", "--porcelain"); err != nil || strings.TrimSpace(status) != "" {
 			return "", errors.New("commit rewriting requires a clean working tree")
 		}
-		base, err := g.Run("rev-parse", "--verify", q.Refs[0]+"^")
+		recent, err := g.Run("rev-list", "--max-count="+strconv.Itoa(len(q.Refs)), "HEAD")
 		if err != nil {
-			return "", errors.New("the first replayed commit must have a parent")
+			return "", err
 		}
-		backup := "gitdesk-backup-" + time.Now().Format("20060102-150405")
+		expected := strings.Fields(recent)
+		if len(expected) != len(q.Refs) {
+			return "", errors.New("provide all recent commits to reorder, without duplicates")
+		}
+		remaining := make(map[string]bool, len(expected))
+		for _, oid := range expected {
+			remaining[oid] = true
+		}
+		refs := make([]string, 0, len(q.Refs))
+		for _, ref := range q.Refs {
+			oid, err := g.Run("rev-parse", "--verify", ref+"^{commit}")
+			if err != nil {
+				return "", err
+			}
+			oid = strings.TrimSpace(oid)
+			if !remaining[oid] {
+				return "", errors.New("provide each of the most recent commits exactly once")
+			}
+			delete(remaining, oid)
+			refs = append(refs, oid)
+		}
+		base, err := g.Run("rev-parse", "--verify", "HEAD~"+strconv.Itoa(len(refs)))
+		if err != nil {
+			return "", errors.New("the oldest replayed commit must have a parent")
+		}
+		backup := "gitdesk-backup-" + time.Now().Format("20060102-150405.000000000")
 		if _, err := g.Run("branch", backup, "HEAD"); err != nil {
 			return "", err
 		}
 		if _, err := g.Run("reset", "--hard", strings.TrimSpace(base)); err != nil {
 			return "", err
 		}
-		args := append([]string{"cherry-pick"}, q.Refs...)
+		args := append([]string{"cherry-pick"}, refs...)
 		out, err := g.Run(args...)
 		if err != nil {
 			return "", fmt.Errorf("backup branch %s was created; resolve or abort the cherry-pick: %w", backup, err)
@@ -1316,6 +1510,28 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported action %q", q.Name)
 	}
+}
+
+func renamedActionPaths(g gitx.Runner, paths []string) ([]string, error) {
+	if _, err := gitx.PathsArgs(nil, paths); err != nil {
+		return nil, err
+	}
+	state, err := g.WorkingTreeState()
+	if err != nil {
+		return nil, err
+	}
+	selected := make(map[string]bool, len(paths))
+	expanded := append([]string(nil), paths...)
+	for _, path := range paths {
+		selected[path] = true
+	}
+	for _, file := range state.Files {
+		if file.Kind == "renamed" && selected[file.Path] && file.OldPath != "" && !selected[file.OldPath] {
+			selected[file.OldPath] = true
+			expanded = append(expanded, file.OldPath)
+		}
+	}
+	return expanded, nil
 }
 
 func (a *App) discardPaths(g gitx.Runner, paths []string) (string, error) {
@@ -1374,12 +1590,16 @@ func moveToTrash(root, relative string) error {
 	if _, err := os.Lstat(source); err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
+	dataHome := os.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(dataHome) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		dataHome = filepath.Join(home, ".local", "share")
 	}
-	filesDir := filepath.Join(home, ".local", "share", "Trash", "files")
-	infoDir := filepath.Join(home, ".local", "share", "Trash", "info")
+	filesDir := filepath.Join(dataHome, "Trash", "files")
+	infoDir := filepath.Join(dataHome, "Trash", "info")
 	if err := os.MkdirAll(filesDir, 0o700); err != nil {
 		return err
 	}
@@ -1389,8 +1609,12 @@ func moveToTrash(root, relative string) error {
 	base := filepath.Base(source)
 	destination := filepath.Join(filesDir, base)
 	for index := 1; ; index++ {
-		if _, err := os.Lstat(destination); errors.Is(err, os.ErrNotExist) {
+		_, err := os.Lstat(destination)
+		if errors.Is(err, os.ErrNotExist) {
 			break
+		}
+		if err != nil {
+			return err
 		}
 		destination = filepath.Join(filesDir, fmt.Sprintf("%s.%d", base, index))
 	}
@@ -1652,6 +1876,14 @@ func writeErrorDetails(w http.ResponseWriter, status int, message, code string, 
 	_ = json.NewEncoder(w).Encode(envelope{OK: false, Error: message, Code: code, Details: details})
 }
 
+func writeDiffError(w http.ResponseWriter, err error) {
+	if errors.Is(err, gitx.ErrDiffPreviewLimit) {
+		writeJSON(w, http.StatusOK, map[string]string{"diff": "", "notice": err.Error()})
+		return
+	}
+	writeGitError(w, err)
+}
+
 func writeGitError(w http.ResponseWriter, err error) {
 	if gitx.IsIndexLockError(err) {
 		writeError(w, http.StatusConflict, "Git cannot update this repository because index.lock already exists. GitDesk can inspect the lock and remove it only when it is stale.", "GIT_INDEX_LOCK")
@@ -1660,10 +1892,29 @@ func writeGitError(w http.ResponseWriter, err error) {
 	status := 400
 	code := "GIT"
 	var gitErr *gitx.Error
-	if errors.As(err, &gitErr) && gitErr.Code == 128 {
-		status = 409
+	if errors.As(err, &gitErr) {
+		if gitErr.Code == 128 {
+			status = 409
+		}
+		if isNonFastForwardPushError(gitErr) {
+			status = http.StatusConflict
+			code = "GIT_PUSH_REJECTED_NON_FAST_FORWARD"
+		}
 	}
 	writeError(w, status, err.Error(), code)
+}
+
+func isNonFastForwardPushError(err *gitx.Error) bool {
+	if err == nil || len(err.Args) == 0 || err.Args[0] != "push" {
+		return false
+	}
+	message := strings.ToLower(err.Stderr)
+	if !strings.Contains(message, "rejected") {
+		return false
+	}
+	return strings.Contains(message, "non-fast-forward") ||
+		strings.Contains(message, "fetch first") ||
+		strings.Contains(message, "tip of your current branch is behind")
 }
 
 func sortedKeys(m map[string]string) []string {

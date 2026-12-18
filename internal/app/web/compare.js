@@ -49,7 +49,7 @@ const basename = (path = "") => {
 const dirname = (path = "") => {
   const pieces = path.split("/");
   pieces.pop();
-  return pieces.join("/") || ".";
+  return pieces.join("/");
 };
 
 const shortOID = (oid = "") => oid.slice(0, 8);
@@ -98,24 +98,37 @@ const statusLabel = (kind = "modified") =>
   })[kind] || "Modified";
 
 async function api(path, options = {}) {
-  const headers = { Accept: "application/json", ...(options.headers || {}) };
-  const request = { ...options, headers };
-  if (request.body && typeof request.body !== "string") {
-    headers["Content-Type"] = "application/json";
-    request.body = JSON.stringify(request.body);
-  }
-  if ((request.method || "GET") !== "GET") headers["X-GitDesk-Token"] = token;
-  const response = await fetch(path, request);
-  let payload;
+  const endpoint = path.split("?")[0];
+  const diff = endpoint === "/api/compare/diff";
+  const finishLoading = options.loading === false ? () => {} : window.gitdeskLoading.begin({
+    target: diff ? $("#reviewFileCard") : $(".review-content"),
+    key: diff ? "review-diff" : endpoint,
+    label: diff ? "Loading compared file…" : endpoint === "/api/compare"
+      ? "Comparing branches…" : endpoint === "/api/state" ? "Loading repository…" : "Opening file…",
+  });
   try {
-    payload = await response.json();
-  } catch {
-    throw new Error(`Unexpected server response (${response.status})`);
+    const headers = { Accept: "application/json", ...(options.headers || {}) };
+    const { loading, ...requestOptions } = options;
+    const request = { ...requestOptions, headers };
+    if (request.body && typeof request.body !== "string") {
+      headers["Content-Type"] = "application/json";
+      request.body = JSON.stringify(request.body);
+    }
+    if ((request.method || "GET") !== "GET") headers["X-GitDesk-Token"] = token;
+    const response = await fetch(path, request);
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new Error(`Unexpected server response (${response.status})`);
+    }
+    if (!response.ok || !payload.ok) {
+      throw new Error(payload.error || `Request failed (${response.status})`);
+    }
+    return payload.data;
+  } finally {
+    finishLoading();
   }
-  if (!response.ok || !payload.ok) {
-    throw new Error(payload.error || `Request failed (${response.status})`);
-  }
-  return payload.data;
 }
 
 async function copyText(value) {
@@ -154,7 +167,7 @@ function toast(title, message = "", type = "success") {
   node.className = `review-toast ${type}`;
   node.innerHTML = `<strong>${html(title)}</strong>${message ? `<p>${html(message)}</p>` : ""}`;
   $("#reviewToasts").append(node);
-  window.setTimeout(() => node.remove(), type === "error" ? 7000 : 3300);
+  window.setTimeout(() => window.gitdeskMotion.remove(node), type === "error" ? 7000 : 3300);
 }
 
 function resolvedTheme(preference = "dark") {
@@ -316,7 +329,7 @@ function renderFlatFiles() {
     ? files
         .map(
           (file) =>
-            `<button type="button" class="flat-file-row ${file.path === state.selectedPath ? "selected" : ""}" data-review-file="${html(file.path)}"><span class="file-kind ${html(file.kind)}">${statusCode(file.kind)}</span><span class="flat-file-copy"><strong>${html(basename(file.path))}</strong><small>${html(dirname(file.path))} · ${html(statusLabel(file.kind))}</small></span><span class="viewed-dot ${state.viewed.has(file.path) ? "done" : ""}"></span></button>`,
+            `<button type="button" class="flat-file-row ${file.path === state.selectedPath ? "selected" : ""}" data-review-file="${html(file.path)}"><span class="file-kind ${html(file.kind)}">${statusCode(file.kind)}</span><span class="flat-file-copy"><strong>${html(basename(file.path))}</strong><small>${[dirname(file.path), statusLabel(file.kind)].filter(Boolean).map(html).join(" · ")}</small></span><span class="viewed-dot ${state.viewed.has(file.path) ? "done" : ""}"></span></button>`,
         )
         .join("")
     : `<div class="diff-empty"><h3>No matching files</h3><p>Change the search or active filter.</p></div>`;
@@ -369,7 +382,8 @@ function renderCommits() {
   $("#commitsMeta").textContent = comparison
     ? `${commits.length} unique commit${commits.length === 1 ? "" : "s"}`
     : "";
-  $("#reviewCommitList").innerHTML = commits.length
+  const list = $("#reviewCommitList");
+  list.innerHTML = commits.length
     ? commits
         .map(
           (commit) =>
@@ -377,6 +391,7 @@ function renderCommits() {
         )
         .join("")
     : `<div class="review-empty"><span class="empty-icon">${icon("git-commit")}</span><h2>No unique commits</h2><p>The compare branch does not contain commits that are absent from the base branch.</p></div>`;
+  window.gitdeskMotion.finishContentChange(list, true);
 }
 
 function isTechnicalDiffMeta(raw) {
@@ -548,24 +563,33 @@ async function loadSelectedDiff({ force = false } = {}) {
   const request = ++state.diffRequest;
   const key = diffCacheKey(file);
   const target = $("#reviewDiff");
-  target.classList.toggle("wrap-lines", state.wrap);
-  target.innerHTML = `<div class="loading-state"><svg class="icon loading-spinner" aria-hidden="true"><use href="/assets/icons.svg#icon-loader"></use></svg><p>Loading ${html(file.path)}…</p></div>`;
+  const motion = window.gitdeskMotion;
+  const previousPath = target.dataset.path;
+  motion.beginContentChange(target);
   setStatus(`Loading ${file.path}…`, "busy");
   try {
-    let text = force ? "" : state.diffCache.get(key);
-    if (text === undefined || force) {
+    let result = force ? undefined : state.diffCache.get(key);
+    if (!result) {
       const query = new URLSearchParams({
-        base: state.comparison.base,
-        head: state.comparison.head,
+        base: state.comparison.mergeBase,
+        head: state.comparison.headOid,
         path: file.path,
         whitespace: String(state.whitespace),
         context: String(state.context),
       });
-      const result = await api(`/api/compare/diff?${query}`);
-      text = result.diff || "";
-      state.diffCache.set(key, text);
+      result = await api(`/api/compare/diff?${query}`);
+      if (request !== state.diffRequest) return;
+      if (state.diffCache.size >= 16) state.diffCache.delete(state.diffCache.keys().next().value);
+      state.diffCache.set(key, result);
     }
     if (request !== state.diffRequest || file.path !== state.selectedPath) return;
+    renderSelectedFileHeader(file);
+    if (result.notice) {
+      target.innerHTML = `<div class="diff-empty"><h3>Diff preview unavailable</h3><p>${html(result.notice)}</p></div>`;
+      setStatus("Diff preview unavailable");
+      return;
+    }
+    const text = result.diff || "";
     if (!text.trim()) {
       target.innerHTML = `<div class="diff-empty"><span class="empty-icon">${icon(file.binary ? "file" : "check-circle")}</span><h3>${file.binary ? "Binary file" : "No textual differences"}</h3><p>${file.binary ? "Git cannot render a line-by-line preview for this binary file." : "The selected comparison options contain no visible changes for this file."}</p></div>`;
       setStatus("Ready");
@@ -573,13 +597,23 @@ async function loadSelectedDiff({ force = false } = {}) {
     }
     const parsed = parseDiff(text);
     target.innerHTML = state.layout === "split" ? renderSplit(parsed) : renderUnified(parsed);
-    target.classList.toggle("wrap-lines", state.wrap);
     setStatus(`Reviewing ${file.path}`);
   } catch (error) {
     if (request !== state.diffRequest) return;
+    renderSelectedFileHeader(file);
     target.innerHTML = `<div class="error-state"><span class="empty-icon">${icon("alert-triangle")}</span><h3>Unable to load this diff</h3><p>${html(error.message)}</p></div>`;
     setStatus("Diff failed", "error");
     toast("Unable to load diff", error.message, "error");
+  } finally {
+    if (request === state.diffRequest) {
+      target.dataset.path = file.path;
+      target.classList.toggle("wrap-lines", state.wrap);
+      if (previousPath !== file.path) {
+        target.scrollTop = 0;
+        target.scrollLeft = 0;
+      }
+      motion.finishContentChange(target, true);
+    }
   }
 }
 
@@ -587,10 +621,13 @@ async function selectFile(path, options = {}) {
   const file = comparisonFiles().find((item) => item.path === path);
   if (!file) return;
   state.selectedPath = path;
-  $("#reviewEmpty").classList.add("hidden");
-  $("#reviewFileCard").classList.remove("hidden");
+  window.gitdeskMotion.setVisible($("#reviewEmpty"), false);
+  window.gitdeskMotion.setVisible($("#reviewFileCard"), true);
   renderSelectedFileHeader(file);
-  renderSidebar();
+  $$("[data-review-file]").forEach((row) =>
+    row.classList.toggle("selected", row.dataset.reviewFile === path),
+  );
+  if (!options.restore) saveReview({ selected: path });
   await loadSelectedDiff(options);
 }
 
@@ -604,24 +641,40 @@ function moveFileSelection(direction) {
 }
 
 function setViewed(path, viewed) {
-  if (!path) return;
+  const version = comparisonFiles().find((file) => file.path === path)?.version;
+  if (!version) return;
   if (viewed) state.viewed.add(path);
   else state.viewed.delete(path);
+  saveReview({ path, version: viewed ? version : "" });
   renderProgress();
   renderSidebar();
   const file = selectedFile();
   if (file) $("#markViewed").checked = state.viewed.has(file.path);
 }
 
+let pendingReviewSave = Promise.resolve();
+function saveReview(update) {
+  const { repository, base, head } = state.comparison;
+  pendingReviewSave = pendingReviewSave
+    .then(() => api("/api/compare/review", {
+      method: "POST",
+      body: { repository, base, head, ...update },
+      keepalive: true,
+      loading: false,
+    }))
+    .catch((error) => toast("Could not save review", error.message, "error"));
+}
+
 function resetReviewContent() {
   state.selectedPath = "";
   state.diffRequest += 1;
-  $("#reviewFileCard").classList.add("hidden");
-  $("#reviewEmpty").classList.remove("hidden");
+  window.gitdeskMotion.finishContentChange($("#reviewDiff"));
+  window.gitdeskMotion.setVisible($("#reviewFileCard"), false);
+  window.gitdeskMotion.setVisible($("#reviewEmpty"), true);
   $("#reviewEmpty").innerHTML = `<span class="empty-icon">${icon("arrow-left-right")}</span><h2>No changed files</h2><p>These branches currently have no file changes in the selected comparison direction.</p>`;
 }
 
-async function runComparison({ preserveSelection = false } = {}) {
+async function runComparison() {
   const base = $("#baseBranch").value;
   const head = $("#headBranch").value;
   if (!base || !head) {
@@ -633,27 +686,30 @@ async function runComparison({ preserveSelection = false } = {}) {
     return;
   }
   const request = ++state.compareRequest;
-  const previousPath = preserveSelection ? state.selectedPath : "";
-  const samePair = state.comparison?.base === base && state.comparison?.head === head;
+  state.diffRequest += 1;
+  window.gitdeskMotion.beginContentChange($("#reviewCommitList"));
   setBusy(true, `Comparing ${base} and ${head}…`);
   $("#overviewMeta").textContent = "Calculating commits and changed files…";
   try {
     const query = new URLSearchParams({ base, head });
+    await pendingReviewSave;
+    if (request !== state.compareRequest) return;
     const comparison = await api(`/api/compare?${query}`);
     if (request !== state.compareRequest) return;
     state.comparison = comparison;
     state.diffCache.clear();
     state.collapsedFolders.clear();
-    if (!preserveSelection || !samePair) state.viewed = new Set();
+    state.viewed = new Set(Object.keys(comparison.review?.viewed || {}));
+    const previousPath = comparison.review?.selected || "";
     updateURL(base, head);
     renderComparisonOverview();
     renderSidebar();
     const nextPath = comparison.files.some((file) => file.path === previousPath)
       ? previousPath
       : comparison.files[0]?.path || "";
-    if (nextPath) await selectFile(nextPath);
+    if (nextPath) await selectFile(nextPath, { restore: true });
     else resetReviewContent();
-    setStatus(`Compared ${base} with ${head}`);
+    if (request === state.compareRequest && !nextPath) setStatus(`Compared ${base} with ${head}`);
   } catch (error) {
     if (request !== state.compareRequest) return;
     state.comparison = null;
@@ -670,15 +726,15 @@ async function runComparison({ preserveSelection = false } = {}) {
 function activateReviewTab(tab) {
   state.reviewTab = tab;
   $$("[data-review-tab]").forEach((button) => button.classList.toggle("active", button.dataset.reviewTab === tab));
-  $("#filesView").classList.toggle("hidden", tab !== "files");
-  $("#commitsView").classList.toggle("hidden", tab !== "commits");
+  window.gitdeskMotion.setVisible($("#filesView"), tab === "files");
+  window.gitdeskMotion.setVisible($("#commitsView"), tab === "commits");
 }
 
 function activateSidebarTab(tab) {
   state.sidebarTab = tab;
   $$("[data-sidebar-tab]").forEach((button) => button.classList.toggle("active", button.dataset.sidebarTab === tab));
-  $("#navigationPanel").classList.toggle("hidden", tab !== "navigation");
-  $("#filterPanel").classList.toggle("hidden", tab !== "filter");
+  window.gitdeskMotion.setVisible($("#navigationPanel"), tab === "navigation");
+  window.gitdeskMotion.setVisible($("#filterPanel"), tab === "filter");
 }
 
 function collapseOrExpandAll() {
@@ -690,7 +746,7 @@ function collapseOrExpandAll() {
 
 function installEvents() {
   $("#closeReview").addEventListener("click", () => window.close());
-  $("#refreshReview").addEventListener("click", () => runComparison({ preserveSelection: true }));
+  $("#refreshReview").addEventListener("click", () => runComparison());
   $("#runComparison").addEventListener("click", () => runComparison());
   $("#baseBranch").addEventListener("keydown", (event) => {
     if (event.key === "Enter") runComparison();
@@ -814,7 +870,8 @@ async function initialize() {
     if (!repository) {
       throw new Error("Open a repository in the main GitDesk window before comparing branches.");
     }
-    $("#repositoryLabel").textContent = `${repository.name} · ${repository.path}`;
+    $("#repositoryLabel").textContent = repository.name;
+    $("#repositoryLabel").title = repository.path;
     const initial = chooseInitialBranches(repository);
     $("#baseBranch").innerHTML = branchOptions(repository.branches, initial.base);
     $("#headBranch").innerHTML = branchOptions(repository.branches, initial.head);

@@ -13,6 +13,9 @@ var blocked = map[string]struct{}{
 	"GIO_EXTRA_MODULES":         {},
 	"GIO_MODULE_DIR":            {},
 	"GI_TYPELIB_PATH":           {},
+	"GSETTINGS_SCHEMA_DIR":      {},
+	"GDK_PIXBUF_MODULE_FILE":    {},
+	"GDK_PIXBUF_MODULEDIR":      {},
 	"LIBGL_DRIVERS_PATH":        {},
 	"LIBVA_DRIVERS_PATH":        {},
 	"VDPAU_DRIVER_PATH":         {},
@@ -20,7 +23,7 @@ var blocked = map[string]struct{}{
 }
 
 // Clean removes foreign runtime paths that can make a host WebKitGTK process
-// resolve glibc, GTK modules, or graphics drivers from a Snap base image. All
+// resolve glibc, GTK modules, schemas, or graphics drivers from a Snap base image. All
 // desktop-session variables, including DISPLAY, WAYLAND_DISPLAY, D-Bus, and
 // XDG_RUNTIME_DIR, remain untouched.
 func Clean(environ []string) []string {
@@ -32,6 +35,19 @@ func Clean(environ []string) []string {
 		}
 		if _, remove := blocked[name]; remove {
 			continue
+		}
+		if name == "XDG_DATA_DIRS" {
+			_, value, _ := strings.Cut(entry, "=")
+			var dirs []string
+			for _, dir := range strings.Split(value, ":") {
+				if strings.HasPrefix(dir, "/") && !strings.Contains(dir, "/snap/") {
+					dirs = append(dirs, dir)
+				}
+			}
+			if len(dirs) == 0 {
+				continue
+			}
+			entry = name + "=" + strings.Join(dirs, ":")
 		}
 		clean = append(clean, entry)
 	}

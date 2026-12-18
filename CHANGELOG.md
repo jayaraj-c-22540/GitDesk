@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.5.2 — Diverged history push recovery
+
+### Push and sync
+
+- Treat branches that are both ahead and behind their upstream as a dedicated **diverged** state instead of silently routing them to Pull.
+- The main sync control now shows **Resolve divergence** with separate local/remote commit counts.
+- Added a rewritten-history recovery dialog for amended, reworded, reordered, squashed, or author-edited commits that were already pushed.
+- The recovery action uses `git push --force-with-lease`, preserving Git's lease protection against unexpected remote updates.
+- Normal behind-only branches still Pull, ahead-only branches still Push, and explicit normal Push failures still use the existing non-fast-forward recovery path.
+
+### Tests
+
+- Added a JavaScript regression proving ahead+behind never selects Pull.
+- Added an end-to-end Git regression that pushes two commits, rewrites the published history, adds another commit, verifies normal push rejection, and verifies the GitDesk force-with-lease path updates the remote successfully.
+
+## Unreleased — Explicit branch change handling
+
+### Branch switching and saved work
+
+- Dirty branch switches now ask whether to **Bring changes** to the destination or **Leave them here** on the current branch.
+- **Leave them here** saves tracked, staged, unstaged, and untracked work in a GitDesk-managed branch stash and switches with a clean working tree.
+- Returning to a branch no longer auto-restores its saved changes; GitDesk shows a **View stash** banner and requires an explicit Restore or Discard decision after review.
+- Branch stashes now open in the main review workspace using the same file-list + per-file diff layout as commit inspection, so large saved change sets remain practical to review.
+- The dirty-branch switch dialog is reduced to the branch name and the three actual choices: Cancel, Bring changes, or Leave here.
+- Restore uses the stash index state so staged files return staged, while failed branch switches restore the original working tree instead of leaving a duplicate stash.
+- Managed branch stashes are guarded so they cannot be restored or discarded from the wrong branch.
+
 ## 0.5.1 — Responsive three-state staging
 
 ### Staging state
@@ -183,3 +210,14 @@
 - Kept browser storage optional so the native WebKit configuration can disable
   persistent HTML storage without preventing startup.
 - Added a GTK-independent `make test-headless` target and portable smoke test for CI.
+
+## Project-wide motion and transition pass
+
+- Added a shared GitDesk motion system with fast, consistent easing/durations.
+- Added open/close transitions for dialogs, repository drawers, popovers, and toast notifications.
+- Added smooth tab/main-panel transitions for Changes and History.
+- Added staged entrance transitions for changed-file, history, stash/tool, and commit-file lists.
+- Added hover, active, focus, selected, badge, banner, input, and button transitions across the application.
+- Added matching motion behavior to the branch comparison window.
+- Prevented abrupt overlay removal by waiting for exit motion before hiding DOM nodes.
+- Added `prefers-reduced-motion` support so accessibility settings disable non-essential motion.

@@ -6,6 +6,7 @@
     <meta name="gitdesk-token" content="__GITDESK_TOKEN__" />
     <title>GitDesk · Branch review</title>
     <link rel="stylesheet" href="/assets/compare.css" />
+    <link rel="stylesheet" href="/assets/appearance.css" />
   </head>
   <body>
     <div class="review-shell">
@@ -48,19 +49,16 @@
             </span>
           </label>
           <button class="primary-button button-with-icon" id="runComparison">
-            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-arrow-left-right"></use></svg>
-            <span>Compare branches</span>
+            <span>Compare</span>
           </button>
           <div class="comparison-summary" id="comparisonSummary" aria-live="polite"></div>
         </div>
 
         <nav class="review-tabs" aria-label="Review sections">
           <button class="review-tab active" data-review-tab="files">
-            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-file-code"></use></svg>
             <span>File changes</span><b id="fileTabCount">0</b>
           </button>
           <button class="review-tab" data-review-tab="commits">
-            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-git-commit"></use></svg>
             <span>Commits</span><b id="commitTabCount">0</b>
           </button>
         </nav>
@@ -70,11 +68,9 @@
         <aside class="review-sidebar" id="reviewSidebar">
           <div class="sidebar-tabs" role="tablist">
             <button class="active" data-sidebar-tab="navigation" role="tab">
-              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-list-tree"></use></svg>
               <span>Navigation</span>
             </button>
             <button data-sidebar-tab="filter" role="tab">
-              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-filter"></use></svg>
               <span>Filter</span>
             </button>
           </div>
@@ -107,7 +103,6 @@
           <div class="review-files-view" id="filesView">
             <div class="review-overview-bar">
               <div class="review-overview-primary">
-                <span class="overview-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-file-code"></use></svg></span>
                 <span><strong id="overviewFileCount">0 files changed</strong><small id="overviewMeta">Choose branches to begin a review.</small></span>
               </div>
               <div class="viewed-progress">
@@ -124,7 +119,7 @@
                 </div>
                 <div class="review-file-actions">
                   <span class="file-stats" id="selectedFileStats"></span>
-                  <label class="viewed-checkbox"><input type="checkbox" id="markViewed" /><span>Viewed</span></label>
+                  <label class="viewed-checkbox" title="Mark file as viewed"><input type="checkbox" id="markViewed" aria-label="Mark file as viewed" /><span>Viewed</span></label>
                   <button class="icon-button" id="previousFile" title="Previous changed file" aria-label="Previous changed file">
                     <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-left"></use></svg>
                   </button>
@@ -153,8 +148,8 @@
                   <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-wrap-text"></use></svg><span>Wrap</span>
                 </button>
                 <div class="layout-switch" aria-label="Diff layout">
-                  <button data-review-layout="unified" title="Unified diff"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-rows-3"></use></svg><span>Unified</span></button>
-                  <button class="active" data-review-layout="split" title="Side-by-side diff"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-columns-2"></use></svg><span>Side by side</span></button>
+                  <button data-review-layout="unified" title="Unified diff"><span>Unified</span></button>
+                  <button class="active" data-review-layout="split" title="Side-by-side diff"><span>Split</span></button>
                 </div>
               </div>
               <div class="review-diff wrap-lines" id="reviewDiff"></div>
@@ -185,6 +180,8 @@
     </div>
 
     <div class="review-toast-stack" id="reviewToasts" aria-live="polite"></div>
+    <script src="/assets/motion.js" defer></script>
+    <script src="/assets/loading.js" defer></script>
     <script src="/assets/compare.js" defer></script>
   </body>
 </html>

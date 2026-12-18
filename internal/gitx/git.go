@@ -33,7 +33,8 @@ func (e *Error) Error() string {
 }
 
 type Runner struct {
-	Dir string
+	Dir      string
+	Progress func(string)
 }
 
 func IsRepository(path string) (string, error) {
@@ -70,7 +71,29 @@ func (r Runner) RunInput(input []byte, args ...string) (string, error) {
 }
 
 func (r Runner) runContext(ctx context.Context, input []byte, args ...string) (string, error) {
+	return r.runCommand(ctx, input, false, args...)
+}
+
+func (r Runner) runDiff(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return r.runCommand(ctx, nil, true, args...)
+}
+
+func (r Runner) runCommand(ctx context.Context, input []byte, preview bool, args ...string) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if r.Progress != nil && len(args) > 0 {
+		switch args[0] {
+		case "clone", "fetch", "pull", "push":
+			if len(args) < 2 || args[1] != "--progress" {
+				args = append([]string{args[0], "--progress"}, args[1:]...)
+			}
+			r.Progress("Connecting to remote (authentication may be required)…")
+		}
+	}
 	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.WaitDelay = time.Second
 	cmd.Dir = r.Dir
 	cmd.Env = append(
 		os.Environ(),
@@ -88,9 +111,23 @@ func (r Runner) runContext(ctx context.Context, input []byte, args ...string) (s
 	stdout.limit = maxOutput
 	stderr.limit = maxOutput
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var patch diffPreview
+	if preview {
+		patch.cancel = cancel
+		cmd.Stdout = &patch
+	}
+	if r.Progress != nil {
+		cmd.Stderr = &progressWriter{log: &stderr, update: r.Progress}
+	}
 	err := cmd.Run()
+	if preview {
+		if patch.exceeded || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", ErrDiffPreviewLimit
+		}
+		stdout.buffer = patch.buffer
+	}
 	if ctx.Err() != nil {
-		return stdout.String(), errors.New("git command timed out")
+		return stdout.buffer.String(), errors.New("git command timed out")
 	}
 	if err != nil {
 		code := -1
@@ -98,25 +135,25 @@ func (r Runner) runContext(ctx context.Context, input []byte, args ...string) (s
 		if errors.As(err, &exitErr) {
 			code = exitErr.ExitCode()
 		}
-		return stdout.String(), &Error{Args: append([]string(nil), args...), Code: code, Stderr: stderr.String()}
+		return stdout.buffer.String(), &Error{Args: append([]string(nil), args...), Code: code, Stderr: stderr.buffer.String()}
 	}
-	return stdout.String(), nil
+	return stdout.buffer.String(), nil
 }
 
 type limitedBuffer struct {
-	bytes.Buffer
-	limit int
+	buffer bytes.Buffer
+	limit  int
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.limit {
-		keep := b.limit - b.Len()
+	if b.buffer.Len()+len(p) > b.limit {
+		keep := b.limit - b.buffer.Len()
 		if keep > 0 {
-			_, _ = b.Buffer.Write(p[:keep])
+			_, _ = b.buffer.Write(p[:keep])
 		}
 		return len(p), nil
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 
 type FileStatus struct {
@@ -225,7 +262,10 @@ func (r Runner) WorkingTreeState() (RepositoryState, error) {
 	}
 	parseStatus(status, &state)
 	state.Operation = detectOperation(r.Dir)
-	state.Fingerprint = statusFingerprint(status, state.Operation)
+	state.Fingerprint, err = r.statusFingerprint(status, state.Operation, state.Files)
+	if err != nil {
+		return state, err
+	}
 	state.HasChanges = len(state.Files) > 0
 	for _, file := range state.Files {
 		if file.Conflicted {
@@ -282,19 +322,30 @@ func (r Runner) State() (RepositoryState, error) {
 	return state, nil
 }
 
-func statusFingerprint(status, operation string) string {
-	sum := sha256.Sum256([]byte(status + "\x00" + operation))
-	return fmt.Sprintf("%x", sum[:])
+func (r Runner) statusFingerprint(status, operation string, files []FileStatus) (string, error) {
+	sum := sha256.New()
+	_, _ = sum.Write([]byte(status + "\x00" + operation))
+	// Porcelain records do not change when an already-dirty file is edited
+	// again. Stat only dirty paths to detect edits without reading whole files.
+	for _, file := range files {
+		info, err := os.Lstat(filepath.Join(r.Dir, file.Path))
+		if errors.Is(err, os.ErrNotExist) {
+			_, _ = fmt.Fprintf(sum, "\x00%s:missing", file.Path)
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("inspect changed file %q: %w", file.Path, err)
+		}
+		_, _ = fmt.Fprintf(sum, "\x00%s:%d:%d:%d", file.Path, info.Size(), info.Mode(), info.ModTime().UnixNano())
+	}
+	return fmt.Sprintf("%x", sum.Sum(nil)), nil
 }
 
 // Fingerprint returns a cheap working-tree token used by the UI to detect
 // changes made by an editor without rebuilding all repository metadata.
 func (r Runner) Fingerprint() (string, error) {
-	status, err := r.Run("status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all")
-	if err != nil {
-		return "", err
-	}
-	return statusFingerprint(status, detectOperation(r.Dir)), nil
+	state, err := r.WorkingTreeState()
+	return state.Fingerprint, err
 }
 
 func parseStatus(raw string, state *RepositoryState) {
@@ -661,9 +712,12 @@ func (r Runner) UndoCommit() (string, error) {
 	return r.Run("update-ref", "-d", "HEAD", state.Head)
 }
 
-// SwitchBranch keeps dirty work private to the branch being left and restores
-// a previous GitDesk auto-stash when returning to its branch.
-func (r Runner) SwitchBranch(target string, remote bool) (string, error) {
+// SwitchBranch switches to target using an explicit dirty-tree policy.
+// "bring" leaves the working tree in place so Git carries compatible changes
+// to the destination branch. "leave" saves all tracked, staged and untracked
+// changes in a GitDesk-managed stash for the branch being left. Managed stashes
+// are intentionally never restored automatically; the UI previews them first.
+func (r Runner) SwitchBranch(target string, remote bool, mode string) (string, error) {
 	current, err := r.Run("symbolic-ref", "--quiet", "--short", "HEAD")
 	detached := err != nil
 	current = strings.TrimSpace(current)
@@ -671,15 +725,22 @@ func (r Runner) SwitchBranch(target string, remote bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if detached && strings.TrimSpace(dirty) != "" {
-		return "", errors.New("stash or discard detached-HEAD changes before switching branches")
+	hasChanges := strings.TrimSpace(dirty) != ""
+	if hasChanges && mode != "bring" && mode != "leave" {
+		return "", errors.New("choose whether to bring your uncommitted changes or leave them on this branch")
 	}
-	stashed := !detached && strings.TrimSpace(dirty) != ""
-	if stashed {
+	if detached && hasChanges && mode == "leave" {
+		return "", errors.New("cannot leave changes on a detached HEAD; bring them or stash them manually")
+	}
+
+	stashed := false
+	if hasChanges && mode == "leave" {
 		if _, err := r.Run("stash", "push", "--include-untracked", "-m", autoStashPrefix+current); err != nil {
 			return "", fmt.Errorf("save changes for %s: %w", current, err)
 		}
+		stashed = true
 	}
+
 	args := []string{"switch", target}
 	if remote {
 		args = []string{"switch", "--track", target}
@@ -687,26 +748,38 @@ func (r Runner) SwitchBranch(target string, remote bool) (string, error) {
 	out, err := r.Run(args...)
 	if err != nil {
 		if stashed {
-			_, _ = r.Run("stash", "pop", "stash@{0}")
+			// The freshly-created stash is at stash@{0}. Restore it with --index
+			// because the branch switch failed and the user must get the exact
+			// staged/unstaged state back on the original branch.
+			_, _ = r.Run("stash", "pop", "--index", "stash@{0}")
 		}
 		return "", err
 	}
-	entered, err := r.Run("symbolic-ref", "--quiet", "--short", "HEAD")
+	return out, nil
+}
+
+// ManagedBranchStash verifies that ref is a GitDesk branch stash for the
+// currently checked out branch. This protects Restore/Discard from operating
+// on a stash that belongs to some other branch.
+func (r Runner) ManagedBranchStash(ref string) (StashInfo, error) {
+	branch, err := r.Run("symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil {
-		return out, nil
+		return StashInfo{}, errors.New("branch stash actions require a checked-out branch")
 	}
-	entered = strings.TrimSpace(entered)
-	stashes, _ := r.Stashes()
+	branch = strings.TrimSpace(branch)
+	stashes, err := r.Stashes()
+	if err != nil {
+		return StashInfo{}, err
+	}
 	for _, stash := range stashes {
-		if stash.Auto && stash.Branch == entered {
-			restored, popErr := r.Run("stash", "pop", stash.Ref)
-			if popErr != nil {
-				return out, fmt.Errorf("switched to %s, but its saved changes need conflict resolution: %w", entered, popErr)
+		if stash.Ref == ref {
+			if !stash.Auto || stash.Branch != branch {
+				return StashInfo{}, fmt.Errorf("saved changes %s do not belong to branch %s", ref, branch)
 			}
-			return strings.TrimSpace(out + "\n" + restored), nil
+			return stash, nil
 		}
 	}
-	return out, nil
+	return StashInfo{}, errors.New("saved branch changes no longer exist")
 }
 
 func (r Runner) Worktrees() ([]WorktreeInfo, error) {
@@ -758,6 +831,7 @@ type Commit struct {
 }
 
 type ComparisonFile struct {
+	Version   string `json:"version,omitempty"`
 	Path      string `json:"path"`
 	OldPath   string `json:"oldPath,omitempty"`
 	Kind      string `json:"kind"`
@@ -767,6 +841,7 @@ type ComparisonFile struct {
 }
 
 type Comparison struct {
+	HeadOID        string           `json:"headOid"`
 	Base           string           `json:"base"`
 	Head           string           `json:"head"`
 	MergeBase      string           `json:"mergeBase"`
@@ -787,6 +862,15 @@ func (r Runner) Compare(base, head string) (Comparison, error) {
 	if err := ValidateRef(head); err != nil {
 		return result, err
 	}
+	baseOID, err := r.ResolveCommit(base)
+	if err != nil {
+		return result, err
+	}
+	result.HeadOID, err = r.ResolveCommit(head)
+	if err != nil {
+		return result, err
+	}
+	base, head = baseOID, result.HeadOID
 	counts, err := r.Run("rev-list", "--left-right", "--count", base+"..."+head)
 	if err != nil {
 		return result, err
@@ -802,9 +886,16 @@ func (r Runner) Compare(base, head string) (Comparison, error) {
 	}
 	result.MergeBase = strings.TrimSpace(result.MergeBase)
 	result.DiffStat, _ = r.Run("diff", "--stat", "--no-color", "--find-renames", "--find-copies", base+"..."+head)
-	result.Files, result.TotalAdditions, result.TotalDeletions, err = r.CompareFiles(base, head)
+	result.Files, result.TotalAdditions, result.TotalDeletions, err = r.CompareFiles(result.MergeBase, head)
 	if err != nil {
 		return result, err
+	}
+	versions, err := r.comparisonVersions(result.MergeBase, head)
+	if err != nil {
+		return result, err
+	}
+	for i := range result.Files {
+		result.Files[i].Version = versions[result.Files[i].Path]
 	}
 	result.Commits, err = r.History(500, 0, "", base+".."+head)
 	return result, err
@@ -930,7 +1021,7 @@ func (r Runner) CompareDiff(base, head, path string, whitespace bool, contextLin
 	if path != "" {
 		args = append(args, "--", path)
 	}
-	return r.Run(args...)
+	return r.runDiff(args...)
 }
 
 func (r Runner) History(limit, skip int, query, branch string) ([]Commit, error) {
@@ -1002,21 +1093,11 @@ func (r Runner) Diff(path, commit string, staged, whitespace bool) (string, erro
 		if path != "" {
 			args = append(args, "--", path)
 		}
-		return r.Run(args...)
+		return r.runDiff(args...)
 	}
 	if path != "" && !staged {
 		if _, err := r.Run("ls-files", "--error-unmatch", "--", path); err != nil {
-			args := []string{"diff", "--no-index", "--no-color"}
-			if whitespace {
-				args = append(args, "--ignore-all-space")
-			}
-			args = append(args, "--", "/dev/null", path)
-			out, diffErr := r.Run(args...)
-			var gitErr *Error
-			if errors.As(diffErr, &gitErr) && gitErr.Code == 1 {
-				return out, nil
-			}
-			return out, diffErr
+			return r.diffFromEmpty(path, whitespace)
 		}
 	}
 	args := []string{"diff", "--no-ext-diff", "--no-color", "--find-renames", "--find-copies", "--submodule=diff"}
@@ -1029,7 +1110,7 @@ func (r Runner) Diff(path, commit string, staged, whitespace bool) (string, erro
 	if path != "" {
 		args = append(args, "--", path)
 	}
-	return r.Run(args...)
+	return r.runDiff(args...)
 }
 
 func (r Runner) rangeBase(first string) (string, error) {
@@ -1069,7 +1150,7 @@ func (r Runner) RangeDiff(first, last, path string, whitespace bool) (string, er
 	if path != "" {
 		args = append(args, "--", path)
 	}
-	return r.Run(args...)
+	return r.runDiff(args...)
 }
 
 func (r Runner) ShowFile(commit, path string) (string, error) {

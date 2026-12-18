@@ -21,9 +21,10 @@ type Preferences struct {
 }
 
 type Config struct {
-	Current     string      `json:"current"`
-	Recent      []string    `json:"recent"`
-	Preferences Preferences `json:"preferences"`
+	Reviews     map[string]Review `json:"reviews,omitempty"`
+	Current     string            `json:"current"`
+	Recent      []string          `json:"recent"`
+	Preferences Preferences       `json:"preferences"`
 }
 
 type Store struct {
@@ -137,6 +138,7 @@ func (s *Store) saveLocked() error {
 
 func clone(cfg Config) Config {
 	copyOf := cfg
+	copyOf.Reviews = nil
 	copyOf.Recent = append([]string(nil), cfg.Recent...)
 	return copyOf
 }

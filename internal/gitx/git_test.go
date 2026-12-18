@@ -263,16 +263,20 @@ func TestUndoCommitRestoresUnpublishedCommitAsChanges(t *testing.T) {
 	}
 }
 
-func TestSwitchBranchStoresAndRestoresBranchLocalChanges(t *testing.T) {
+func TestSwitchBranchLeaveStoresChangesWithoutAutoRestore(t *testing.T) {
 	r := newTestRepository(t)
 	writeTestFile(t, r, "file.txt", "base\n")
 	commitAll(t, r, "base")
 	if _, err := r.Run("branch", "feature"); err != nil {
 		t.Fatal(err)
 	}
+
 	writeTestFile(t, r, "file.txt", "main work\n")
+	if _, err := r.Run("add", "file.txt"); err != nil {
+		t.Fatal(err)
+	}
 	writeTestFile(t, r, "new.txt", "untracked\n")
-	if _, err := r.SwitchBranch("feature", false); err != nil {
+	if _, err := r.SwitchBranch("feature", false, "leave"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(r.Dir, "file.txt")); string(got) != "base\n" {
@@ -285,19 +289,116 @@ func TestSwitchBranchStoresAndRestoresBranchLocalChanges(t *testing.T) {
 	if err != nil || len(stashes) != 1 || !stashes[0].Auto || stashes[0].Branch != "main" {
 		t.Fatalf("unexpected branch stash: %+v, %v", stashes, err)
 	}
-	writeTestFile(t, r, "feature.txt", "feature work\n")
-	if _, err := r.SwitchBranch("main", false); err != nil {
+
+	if _, err := r.SwitchBranch("main", false, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(r.Dir, "file.txt")); string(got) != "main work\n" {
-		t.Fatalf("main changes were not restored: %q", got)
+	status, err := r.Run("status", "--porcelain", "--untracked-files=all")
+	if err != nil || strings.TrimSpace(status) != "" {
+		t.Fatalf("returning to main must stay clean until explicit restore: %q, %v", status, err)
+	}
+	if _, err := r.ManagedBranchStash(stashes[0].Ref); err != nil {
+		t.Fatalf("saved main stash should be available on main: %v", err)
+	}
+
+	if _, err := r.Run("stash", "pop", "--index", stashes[0].Ref); err != nil {
+		t.Fatal(err)
+	}
+	status, err = r.Run("status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(status, "M  file.txt") {
+		t.Fatalf("restore did not preserve staged file: %q", status)
+	}
+	if !strings.Contains(status, "?? new.txt") {
+		t.Fatalf("restore did not recover untracked file: %q", status)
+	}
+}
+
+func TestSwitchBranchBringCarriesChanges(t *testing.T) {
+	r := newTestRepository(t)
+	writeTestFile(t, r, "file.txt", "base\n")
+	commitAll(t, r, "base")
+	if _, err := r.Run("branch", "feature"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, r, "file.txt", "carried\n")
+	writeTestFile(t, r, "new.txt", "untracked\n")
+	if _, err := r.SwitchBranch("feature", false, "bring"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(r.Dir, "file.txt")); string(got) != "carried\n" {
+		t.Fatalf("tracked change was not carried: %q", got)
 	}
 	if got, _ := os.ReadFile(filepath.Join(r.Dir, "new.txt")); string(got) != "untracked\n" {
-		t.Fatalf("main untracked file was not restored: %q", got)
+		t.Fatalf("untracked change was not carried: %q", got)
 	}
-	stashes, err = r.Stashes()
-	if err != nil || len(stashes) != 1 || stashes[0].Branch != "feature" {
-		t.Fatalf("feature stash was not retained: %+v, %v", stashes, err)
+	stashes, err := r.Stashes()
+	if err != nil || len(stashes) != 0 {
+		t.Fatalf("bring must not create a stash: %+v, %v", stashes, err)
+	}
+}
+
+func TestSwitchBranchDirtyRequiresExplicitChoice(t *testing.T) {
+	r := newTestRepository(t)
+	writeTestFile(t, r, "file.txt", "base\n")
+	commitAll(t, r, "base")
+	if _, err := r.Run("branch", "feature"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, r, "file.txt", "dirty\n")
+	if _, err := r.SwitchBranch("feature", false, ""); err == nil || !strings.Contains(err.Error(), "choose whether") {
+		t.Fatalf("dirty switch without a policy should fail clearly: %v", err)
+	}
+	branch, _ := r.Run("branch", "--show-current")
+	if strings.TrimSpace(branch) != "main" {
+		t.Fatalf("failed choice validation unexpectedly switched branch: %q", branch)
+	}
+}
+
+func TestSwitchBranchLeaveRestoresChangesIfSwitchFails(t *testing.T) {
+	r := newTestRepository(t)
+	writeTestFile(t, r, "file.txt", "base\n")
+	commitAll(t, r, "base")
+	writeTestFile(t, r, "file.txt", "staged\n")
+	if _, err := r.Run("add", "file.txt"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, r, "new.txt", "new\n")
+	if _, err := r.SwitchBranch("branch-that-does-not-exist", false, "leave"); err == nil {
+		t.Fatal("switch to a missing branch should fail")
+	}
+	status, err := r.Run("status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(status, "M  file.txt") || !strings.Contains(status, "?? new.txt") {
+		t.Fatalf("failed switch did not restore exact local state: %q", status)
+	}
+	stashes, err := r.Stashes()
+	if err != nil || len(stashes) != 0 {
+		t.Fatalf("failed switch left a duplicate managed stash: %+v, %v", stashes, err)
+	}
+}
+
+func TestManagedBranchStashRejectsWrongBranch(t *testing.T) {
+	r := newTestRepository(t)
+	writeTestFile(t, r, "file.txt", "base\n")
+	commitAll(t, r, "base")
+	if _, err := r.Run("branch", "feature"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, r, "file.txt", "main work\n")
+	if _, err := r.SwitchBranch("feature", false, "leave"); err != nil {
+		t.Fatal(err)
+	}
+	stashes, _ := r.Stashes()
+	if len(stashes) != 1 {
+		t.Fatalf("expected branch stash, got %+v", stashes)
+	}
+	if _, err := r.ManagedBranchStash(stashes[0].Ref); err == nil {
+		t.Fatal("branch stash must not be restorable while another branch is checked out")
 	}
 }
 

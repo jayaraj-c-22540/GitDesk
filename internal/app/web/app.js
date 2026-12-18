@@ -12,9 +12,13 @@ const state = {
   historyAnchor: null,
   selectedRange: null,
   selectedCommitFile: null,
+  selectedBranchStash: null,
+  selectedBranchStashFile: null,
   currentDiff: "",
   currentDiffTarget: "diffView",
   currentParsedDiff: null,
+  workingReview: null,
+  diffStagingWarning: "",
   selectedDiffLines: new Set(),
   diffSelectionReady: false,
   diffSelectionDOM: null,
@@ -24,6 +28,8 @@ const state = {
   diffDragSelection: null,
   diffDragLastIndex: null,
   diffLoadSequence: 0,
+  historyLoadSequence: 0,
+  contentRequestBusy: false,
   history: [],
   historySkip: 0,
   historyQuery: "",
@@ -36,6 +42,7 @@ const state = {
   pickerResolve: null,
   commitPaneCollapsed: false,
   activeResize: null,
+  popoverAnchor: null,
 };
 
 // The native WebKit view intentionally disables persistent HTML storage.
@@ -84,8 +91,10 @@ const basename = (path) =>
 const dirname = (path) => {
   const pieces = (path || "").split("/");
   pieces.pop();
-  return pieces.join("/") || ".";
+  return pieces.join("/");
 };
+const fileLocation = (file) =>
+  [dirname(file.path), file.oldPath ? `from ${file.oldPath}` : ""].filter(Boolean).join(" · ");
 const relativeDate = (value) => {
   const time = new Date(value).getTime();
   if (!Number.isFinite(time)) return value || "";
@@ -215,7 +224,7 @@ const visibleChangedFiles = (files = state.app?.repository?.files || []) => {
     if (state.fileScope === "unstaged") return isWorktreeChanged(file);
     if (state.fileScope === "conflicted") return !!file.conflicted;
     return true;
-  });
+  }).sort((a, b) => a.path === b.path ? 0 : a.path < b.path ? -1 : 1);
 };
 
 async function copyText(value) {
@@ -234,30 +243,124 @@ async function copyText(value) {
   }
 }
 
+function requestLoading(path, options) {
+  const endpoint = path.split("?")[0];
+  if (options.loading === false || endpoint === "/api/fingerprint") return () => {};
+  const modal = !$("#modalLayer").classList.contains("hidden") ? $(".modal") : null;
+  const drawer = !$("#drawerLayer").classList.contains("hidden") ? $(".drawer") : null;
+  let target = modal || drawer;
+  let label = state.busy ? $("#statusMessage").textContent : "Loading…";
+  let key = endpoint;
+  if (endpoint === "/api/diff" || endpoint === "/api/commit" || endpoint === "/api/commit-range") {
+    target = $(".content-pane");
+    key = "content";
+    label = endpoint === "/api/diff" ? "Loading diff…" : "Loading commit…";
+  } else if (endpoint === "/api/history") {
+    target = $("#historyPanel");
+    label = "Loading commit history…";
+  } else if (endpoint === "/api/state") {
+    label = state.busy ? $("#statusMessage").textContent : "Loading repository…";
+  } else if (endpoint === "/api/github/repositories") {
+    label = "Loading GitHub repositories…";
+  } else if (endpoint === "/api/pull-requests") {
+    label = "Loading pull requests…";
+  } else if (endpoint === "/api/compare") {
+    label = "Comparing branches…";
+  } else if (endpoint === "/api/repository/index-lock") {
+    label = options.method === "DELETE" ? "Recovering repository lock…" : "Inspecting repository lock…";
+  } else if (endpoint === "/api/preferences") {
+    label = "Saving preferences…";
+  } else if (endpoint === "/api/repositories/clone") {
+    label = "Cloning repository…";
+  } else if (endpoint === "/api/repositories/create") {
+    label = "Creating repository…";
+  } else if (endpoint === "/api/repositories/open") {
+    label = "Opening repository…";
+  } else if (endpoint === "/api/action") {
+    const name = typeof options.body === "object" ? options.body.name : "";
+    label = name ? `Running ${name.replaceAll("-", " ")}…` : "Running Git operation…";
+    if (name?.includes("file-preview")) {
+      target = $(".content-pane");
+      key = "content";
+      label = "Loading saved diff…";
+    }
+  }
+  return window.gitdeskLoading.begin({ target, key, label });
+}
+
 async function api(path, options = {}) {
-  const headers = { Accept: "application/json", ...(options.headers || {}) };
-  if (options.body && typeof options.body !== "string") {
-    headers["Content-Type"] = "application/json";
-    options.body = JSON.stringify(options.body);
-  }
-  if ((options.method || "GET") !== "GET") headers["X-GitDesk-Token"] = token;
-  const response = await fetch(path, { ...options, headers });
-  let payload;
+  const finishLoading = requestLoading(path, options);
+  const { loading, ...request } = options;
   try {
-    payload = await response.json();
-  } catch {
-    throw new Error(`Unexpected server response (${response.status})`);
+    const headers = { Accept: "application/json", ...(request.headers || {}) };
+    if (request.body && typeof request.body !== "string") {
+      headers["Content-Type"] = "application/json";
+      request.body = JSON.stringify(request.body);
+    }
+    if ((request.method || "GET") !== "GET") headers["X-GitDesk-Token"] = token;
+    const response = await fetch(path, { ...request, headers });
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new Error(`Unexpected server response (${response.status})`);
+    }
+    if (!response.ok || !payload.ok) {
+      const error = new Error(
+        payload.error || `Request failed (${response.status})`,
+      );
+      error.code = payload.code;
+      error.status = response.status;
+      error.details = payload.details;
+      throw error;
+    }
+    return payload.data;
+  } finally {
+    finishLoading();
   }
-  if (!response.ok || !payload.ok) {
-    const error = new Error(
-      payload.error || `Request failed (${response.status})`,
-    );
-    error.code = payload.code;
-    error.status = response.status;
-    error.details = payload.details;
-    throw error;
+}
+
+async function remoteOperation(path, options) {
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const display = document.createElement("div");
+  display.setAttribute("role", "status");
+  display.className = "operation-progress";
+  display.textContent = "Starting Git…";
+  const modalBody = $("#modalBody");
+  const modalOpen = !$("#modalLayer").classList.contains("hidden");
+  if (modalOpen) modalBody.append(display);
+  let active = true;
+  let timer;
+  let message = "";
+  const controller = new AbortController();
+  const poll = async () => {
+    try {
+      const response = await api(`/api/progress?id=${id}`, {
+        signal: controller.signal,
+        loading: false,
+      });
+      if (active && response.message && response.message !== message) {
+        message = response.message;
+        display.textContent = message;
+        $("#statusMessage").textContent = message;
+      }
+    } catch {
+      // The operation request reports Git failures.
+    } finally {
+      if (active) timer = setTimeout(poll, 250);
+    }
+  };
+  timer = setTimeout(poll, 120);
+  try {
+    return await api(path, { ...options, headers: { "X-GitDesk-Progress": id } });
+  } finally {
+    active = false;
+    clearTimeout(timer);
+    controller.abort();
+    display.remove();
   }
-  return payload.data;
 }
 
 function setBusy(value, message = "") {
@@ -268,12 +371,19 @@ function setBusy(value, message = "") {
   document.body.classList.toggle("is-busy", value);
 }
 
+function restartMotion(node) {
+  window.gitdeskMotion.enter(node);
+}
+
 function toast(title, message = "", type = "success") {
   const node = document.createElement("div");
   node.className = `toast ${type}`;
   node.innerHTML = `<strong>${html(title)}</strong>${message ? `<p>${html(message)}</p>` : ""}`;
   $("#toastStack").append(node);
-  setTimeout(() => node.remove(), type === "error" ? 8000 : 3600);
+  const removeToast = () => {
+    window.gitdeskMotion.remove(node);
+  };
+  setTimeout(removeToast, type === "error" ? 8000 : 3600);
 }
 
 const durationLabel = (seconds = 0) => {
@@ -369,6 +479,146 @@ async function showIndexLockRecovery({ retry = null, manual = false } = {}) {
   return true;
 }
 
+async function reviewForcePush(values = {}, error) {
+  const repo = state.app?.repository;
+  if (!repo) return false;
+  try {
+    const source = values.ref || (values.remote ? repo.branch : "");
+    const pushRemote = values.remote || (source ? repo.remoteName : "");
+    const query = new URLSearchParams({ source, pushRemote });
+    const preview = await api(`/api/divergence?${query}`);
+    if (preview.repository !== repo.path || state.app?.repository?.path !== repo.path) return false;
+    if (!preview.canForce) throw new Error("The destination is not a remote branch.");
+    confirmDivergedForcePush({ ...preview, source, pushRemote, rejected: error?.message });
+  } catch (failure) {
+    toast("Unable to review force push", failure.message, "error");
+  }
+  return false;
+}
+
+function divergenceCommitList(side, count, label) {
+  return `<details class="divergence-commits" data-divergence-side="${side}">
+    <summary>${count} ${label}</summary>
+    <ol></ol><button class="secondary-button" type="button" hidden>Load more</button>
+    <p class="divergence-list-message" role="status"></p>
+  </details>`;
+}
+
+function installDivergenceLists(preview) {
+  for (const details of $$("[data-divergence-side]", $("#modalBody"))) {
+    const list = $("ol", details);
+    const more = $("button", details);
+    const message = $(".divergence-list-message", details);
+    let loaded = false;
+    async function load() {
+      if (more.disabled) return;
+      more.disabled = true;
+      message.textContent = "Loading commits…";
+      try {
+        const { repository, branch, remote, destination, localOid, remoteOid, source = "", pushRemote = "" } = preview;
+        const query = new URLSearchParams({
+          repository, branch, remote, destination, localOid, remoteOid, source, pushRemote,
+          side: details.dataset.divergenceSide, skip: list.children.length,
+        });
+        const result = await api(`/api/divergence?${query}`, { loading: false });
+        list.insertAdjacentHTML("beforeend", result.commits.map((commit) =>
+          `<li><code>${html(shortOID(commit.oid))}</code> ${html(commit.subject)} <small>${html(commit.author)}</small></li>`,
+        ).join(""));
+        loaded = true;
+        if (details.isConnected && details.hasAttribute("data-force-preview")) {
+          const submit = $("#modalSubmit");
+          submit.disabled = false;
+        }
+        more.textContent = "Load more";
+        more.hidden = !result.more;
+        message.textContent = list.children.length ? "" : "No commits";
+      } catch (error) {
+        message.textContent = error.message;
+        more.hidden = false;
+        more.textContent = "Retry";
+      } finally {
+        more.disabled = false;
+      }
+    }
+    details.addEventListener("toggle", () => {
+      if (details.open && !loaded) load();
+    });
+    more.addEventListener("click", load);
+    if (details.open) load();
+  }
+}
+
+function resolveReviewedDivergence(preview, mode) {
+  return perform("resolve-divergence", {
+    mode,
+    remote: preview.remote,
+    target: preview.destination,
+    options: {
+      repository: preview.repository,
+      branch: preview.branch,
+      localOid: preview.localOid,
+      remoteOid: preview.remoteOid,
+      source: preview.source || "",
+    },
+  }, mode === "force" ? "Rewritten history pushed" : "Branch updated", { refreshHistory: true });
+}
+
+function confirmDivergedForcePush(preview) {
+  showModal({
+    eyebrow: "DIVERGED HISTORY",
+    title: "Replace remote branch history?",
+    submit: "Force push with lease",
+    danger: true,
+    wide: true,
+    body: `<div class="notice warning">Pushing to <strong>${html(preview.remote)}</strong> will replace <code>${html(preview.destination)}</code>. The commits below will leave that branch’s history. Git will refuse the push if the remote branch has moved since this preview.</div>
+      ${divergenceCommitList("remote", preview.behind, "remote-only commits")}
+      ${preview.rejected ? `<p class="notice">${html(preview.rejected)}</p>` : ""}
+    `,
+    onSubmit: () => resolveReviewedDivergence(preview, "force"),
+  });
+  $("#modalSubmit").disabled = true;
+  const details = $("#modalBody details");
+  details.setAttribute("data-force-preview", "");
+  details.open = true;
+  installDivergenceLists(preview);
+}
+
+async function showDivergedBranchRecovery(repo) {
+  if (!repo) return false;
+  setBusy(true, "Inspecting branch history…");
+  try {
+    const preview = await api("/api/divergence", { loading: false });
+    if (preview.repository !== repo.path || state.app?.repository?.path !== repo.path) return false;
+    showModal({
+      eyebrow: "DIVERGED HISTORY",
+      title: "Local and upstream histories differ",
+      submit: "Continue",
+      wide: true,
+      body: `<p><code>${html(preview.branch.replace(/^refs\/heads\//, ""))}</code> and <code>${html(preview.remote)} · ${html(preview.destination)}</code> have different histories.</p>
+        ${divergenceCommitList("local", preview.ahead, "local-only commits")}
+        ${divergenceCommitList("remote", preview.behind, "upstream-only commits")}
+        <form class="form-grid"><div class="field"><label for="divergenceMode">Resolution</label><select id="divergenceMode" name="mode" required>
+          <option value="">Choose an action</option>
+          <option value="merge">Merge upstream into this branch</option>
+          <option value="rebase">Rebase local commits onto upstream</option>
+          ${preview.canForce ? '<option value="force">Review force push with lease</option>' : ""}
+        </select></div></form>`,
+      onSubmit: ({ mode }) => {
+        if (mode !== "force") return resolveReviewedDivergence(preview, mode);
+        confirmDivergedForcePush(preview);
+        return false;
+      },
+    });
+    installDivergenceLists(preview);
+    return true;
+  } catch (error) {
+    toast("Unable to inspect divergence", error.message, "error");
+    return false;
+  } finally {
+    setBusy(false);
+  }
+}
+
 async function handleGitOperationError(error, retry) {
   if (error.code === "GIT_INDEX_LOCK") {
     await showIndexLockRecovery({ retry });
@@ -381,7 +631,7 @@ async function handleGitOperationError(error, retry) {
   return false;
 }
 
-function mergeWorkingTreeStatus(status, preserveSelection = true) {
+async function mergeWorkingTreeStatus(status, preserveSelection = true) {
   const current = state.app?.repository;
   if (!current || !status || status.path !== current.path) return false;
   const headChanged = current.head !== status.head;
@@ -416,7 +666,9 @@ function mergeWorkingTreeStatus(status, preserveSelection = true) {
     state.selectedRange = null;
     state.selectedCommitFile = null;
   }
-  renderApp(preserveSelection);
+  renderApp(preserveSelection, false);
+  if (state.tab === "changes" && state.selectedFile && preserveSelection)
+    await loadDiff(state.selectedFile, true, false);
   return true;
 }
 
@@ -424,7 +676,7 @@ async function refresh({ quiet = false, preserveSelection = true } = {}) {
   if (!quiet) setBusy(true, "Refreshing repository…");
   try {
     const previous = state.app?.repository;
-    const next = await api("/api/state");
+    const next = await api("/api/state", { loading: !quiet || !state.app });
     const repository = next?.repository;
     const pathChanged = previous?.path !== repository?.path;
     const branchChanged = previous?.branch !== repository?.branch;
@@ -432,10 +684,17 @@ async function refresh({ quiet = false, preserveSelection = true } = {}) {
     state.app = next;
     if (pathChanged) {
       state.selectedFile = null;
+      clearWorkingTreeContent();
       state.fileFilter = "";
       state.fileScope = "all";
+      $("#fileFilter").value = "";
+      state.historyQuery = "";
+      $("#historySearch").value = "";
     }
     if (pathChanged || branchChanged || headChanged) {
+      cancelContentRequest();
+      state.historyLoadSequence += 1;
+      window.gitdeskMotion.finishContentChange($("#historyList"));
       state.history = [];
       state.historySkip = 0;
       state.selectedCommit = null;
@@ -481,6 +740,8 @@ function renderGitHubAccount() {
       ? `@${account.login || "connected"}`
       : "GitHub CLI not signed in";
   $("#accountPill").classList.toggle("connected", connected);
+  $("#accountPill").title = `${displayName} - ${$("#accountMeta").textContent}`;
+  $("#accountPill").setAttribute("aria-label", $("#accountPill").title);
   $("#welcomeGitHubTitle").textContent = connected
     ? `Continue as ${displayName}`
     : account.available
@@ -493,13 +754,13 @@ function renderGitHubAccount() {
       : "Install gh to clone your repositories and work with pull requests.";
 }
 
-function renderApp(preserveSelection = true) {
+function renderApp(preserveSelection = true, reloadDiff = true) {
   const app = state.app;
   const repo = app?.repository;
   renderGitHubAccount();
   $("#appVersion").textContent = `GitDesk ${app?.version || ""}`;
-  $("#welcome").classList.toggle("hidden", !!repo);
-  $("#mainView").classList.toggle("hidden", !repo);
+  window.gitdeskMotion.setVisible($("#welcome"), !repo);
+  window.gitdeskMotion.setVisible($("#mainView"), !!repo);
   $(".branch-selector").disabled = !repo;
   $("#syncButton").disabled = !repo || state.busy;
   renderRecent(app?.recent || []);
@@ -522,8 +783,6 @@ function renderApp(preserveSelection = true) {
   $("#branchName").textContent = branchLabel;
   $(".branch-selector").title = branchLabel;
   $("#commitBranch").textContent = repo.branch || "HEAD";
-  $("#commitAvatar").textContent = initials(repo.name);
-  $("#commitAvatar").style.background = `hsl(${avatarHue(repo.name)} 32% 43%)`;
   $("#windowTitle").textContent = `${repo.name} — ${repo.branch}`;
   $("#openRemoteButton").classList.toggle("hidden", !repo.remoteWebUrl);
   $("#openRemoteLabel").textContent = `View on ${hostLabel(repo.provider)}`;
@@ -575,24 +834,39 @@ function renderApp(preserveSelection = true) {
   updateSyncButton(repo);
   renderFiles(repo.files, preserveSelection);
   renderOperation(repo.operation, repo.conflictCount || 0);
+  renderBranchStashBanner(repo);
   if (state.tab === "history" && !state.history.length) loadHistory(true);
-  if (state.tab === "changes" && state.selectedFile && preserveSelection)
+  if (reloadDiff && state.tab === "changes" && state.selectedFile && preserveSelection)
     loadDiff(state.selectedFile, true, false);
+}
+
+function syncActionForRepository(repo) {
+  if (!repo?.remotes?.length) return "publish-repository";
+  if (!repo.upstream || repo.upstreamGone) return "publish-branch";
+  if (repo.ahead > 0 && repo.behind > 0) return "diverged";
+  if (repo.behind > 0) return "pull";
+  if (repo.ahead > 0) return "push";
+  return "fetch";
 }
 
 function updateSyncButton(repo) {
   let label = "Fetch origin";
   let meta = "Check for remote commits";
-  if (!repo.remotes?.length) label = "Publish repository";
-  else if (!repo.upstream || repo.upstreamGone) {
+  const action = syncActionForRepository(repo);
+  if (action === "publish-repository") {
+    label = "Publish repository";
+  } else if (action === "publish-branch") {
     label = "Publish branch";
     meta = repo.upstreamGone
       ? `Recreate ${repo.upstream}`
       : `Create ${repo.branch} on ${repo.remotes[0]?.name || "remote"}`;
-  } else if (repo.behind) {
+  } else if (action === "diverged") {
+    label = "Resolve divergence";
+    meta = `Local ↑${repo.ahead} · Remote ↓${repo.behind}`;
+  } else if (action === "pull") {
     label = `Pull ${repo.behind} commit${repo.behind === 1 ? "" : "s"}`;
     meta = `Update from ${repo.upstream}`;
-  } else if (repo.ahead) {
+  } else if (action === "push") {
     label = `Push ${repo.ahead} commit${repo.ahead === 1 ? "" : "s"}`;
     meta = `Send commits to ${repo.upstream}`;
   } else if (repo.upstream) {
@@ -627,10 +901,196 @@ function renderOperation(operation, conflicts = 0) {
       : "";
 }
 
+function currentBranchStashes(repo = state.app?.repository) {
+  if (!repo || !repo.branch || repo.branch === "(detached)") return [];
+  return (repo.stashes || []).filter(
+    (stash) => stash.auto && stash.branch === repo.branch,
+  );
+}
+
+function renderBranchStashBanner(repo) {
+  const banner = $("#branchStashBanner");
+  if (!banner) return;
+  const stashes = currentBranchStashes(repo);
+  banner.classList.toggle("hidden", !stashes.length);
+  if (!stashes.length) return;
+  const newest = stashes[0];
+  $("#branchStashTitle").textContent =
+    stashes.length === 1
+      ? "Saved changes are available for this branch"
+      : `${stashes.length} saved change sets are available for this branch`;
+  $("#branchStashMeta").textContent =
+    "The working tree stays clean until you choose Restore.";
+  const button = $("#viewBranchStashButton");
+  button.dataset.ref = newest.ref;
+  button.textContent = stashes.length === 1 ? "View stash" : "View latest stash";
+}
+
+function parseStashFiles(output = "") {
+  const fields = output.split("\0");
+  const files = [];
+  for (let index = 0; index < fields.length; ) {
+    const status = fields[index++];
+    if (!status || index >= fields.length) continue;
+    const code = status[0];
+    if ((code === "R" || code === "C") && index + 1 < fields.length) {
+      const oldPath = fields[index++];
+      const path = fields[index++];
+      files.push({ path, oldPath, kind: code === "R" ? "renamed" : "copied" });
+      continue;
+    }
+    const path = fields[index++];
+    const kind = ({ A: "added", D: "deleted", R: "renamed", C: "copied", T: "typechange" })[code] || "modified";
+    files.push({ path, kind });
+  }
+  return files;
+}
+
+async function showBranchStashFile(ref, path) {
+  if (!ref || !path) return;
+  const target = $("#stashDiffView");
+  const request = beginContentRequest(`Loading ${path}…`, target);
+  try {
+    const data = await readStashDiff(ref, path, state.selectedBranchStash?.auto);
+    if (request !== state.diffLoadSequence || target !== $("#stashDiffView")) return;
+    renderBranchStashFile(path, data, target);
+    finishContentMotion(target, true);
+  } catch (error) {
+    if (request !== state.diffLoadSequence) return;
+    renderBranchStashFile(path, { output: "", notice: error.message }, target);
+    finishContentMotion(target, true);
+    toast("Unable to show saved file", error.message, "error");
+  } finally {
+    finishContentRequest(request);
+  }
+}
+
+function readStashDiff(ref, path, auto) {
+  return api("/api/action", {
+    method: "POST",
+    body: { name: auto ? "branch-stash-file-preview" : "stash-file-preview", ref, path },
+  });
+}
+
+function renderBranchStashFile(path, data, target) {
+  state.selectedBranchStashFile = path;
+  $$('[data-branch-stash-file]', $("#commitDetail")).forEach((item) =>
+    item.classList.toggle("selected", item.dataset.branchStashFile === path),
+  );
+  const stash = state.selectedBranchStash;
+  $("#contentTitle").textContent = path;
+  $("#contentSubtitle").textContent = stash
+    ? `Saved on ${stash.branch} · ${relativeDate(stash.date)}`
+    : "Saved branch changes";
+  renderInspectedDiff(target, data.output, data.notice, [stash?.ref, path]);
+}
+
+async function showBranchStashPreview(ref) {
+  if (!ref) return false;
+  const repo = state.app?.repository;
+  const stash = (repo?.stashes || []).find((item) => item.ref === ref);
+  const request = beginContentRequest("Loading saved changes…", visibleDiff()?.node || visibleContent());
+  try {
+    const data = await api("/api/action", {
+      method: "POST",
+      body: { name: stash?.auto ? "branch-stash-files" : "stash-files", ref },
+    });
+    if (request !== state.diffLoadSequence) return false;
+    const files = parseStashFiles(data.output || "");
+    const firstPath = files[0]?.path;
+    const previousDiff = visibleDiff();
+    state.selectedBranchStash = {
+      ref,
+      branch: stash?.branch || repo?.branch || "branch",
+      date: stash?.date || "",
+      subject: stash?.subject || "",
+      auto: !!stash?.auto,
+      files,
+    };
+    state.selectedBranchStashFile = null;
+    closeDrawer();
+    closeModal();
+    $("#emptyContent").classList.add("hidden");
+    $("#diffView").classList.add("hidden");
+    $("#commitDetail").classList.remove("hidden");
+    $("#conflictToolbar").classList.add("hidden");
+    $("#openFileButton").classList.add("hidden");
+    $("#revealFileButton").classList.add("hidden");
+    $("#partialStageButton").classList.add("hidden");
+    $("#lineStageBar")?.classList.add("hidden");
+    $("#stageModeButton").classList.add("hidden");
+    $("#contentTitle").textContent = "Saved changes";
+    $("#contentSubtitle").textContent = `${state.selectedBranchStash.branch} · ${files.length} changed ${files.length === 1 ? "file" : "files"}`;
+    $("#contentKind").className = "status-dot modified";
+    replaceCommitInspector(`<div class="commit-inspector stash-inspector">
+      <aside class="commit-file-pane">
+        <div class="commit-summary stash-summary">
+          <div class="commit-summary-kicker"><span>Saved changes</span><code>${html(ref)}</code></div>
+          <h3 class="commit-summary-title">${html(state.selectedBranchStash.auto ? state.selectedBranchStash.branch : (state.selectedBranchStash.subject || "Manual stash"))}</h3>
+          <p class="commit-body">Saved ${html(relativeDate(state.selectedBranchStash.date))}. Review every file here before restoring or discarding.</p>
+          <div class="commit-action-row stash-action-row">
+            ${state.selectedBranchStash.auto
+              ? `<button class="primary-button" data-branch-stash-action="restore" data-ref="${html(ref)}">Restore changes</button><button class="danger-button" data-branch-stash-action="discard" data-ref="${html(ref)}">Discard stash</button>`
+              : `<button class="primary-button" data-manual-stash-action="restore" data-ref="${html(ref)}">Restore changes</button><button class="danger-button" data-manual-stash-action="discard" data-ref="${html(ref)}">Discard stash</button>`}
+          </div>
+        </div>
+        <div class="commit-file-heading"><span>${files.length} changed ${files.length === 1 ? "file" : "files"}</span><code>stash</code></div>
+        <div class="commit-files">${files
+          .map((file) => `<button class="commit-file" data-branch-stash-file="${html(file.path)}" data-ref="${html(ref)}" title="${html(file.path)}">
+              <span class="badge ${html(file.kind)}">${html(statusCode(file.kind))}</span>
+              <span class="commit-file-copy"><strong>${html(basename(file.path))}</strong><small>${html(fileLocation(file))}</small></span>
+            </button>`)
+          .join("")}</div>
+      </aside>
+      <div class="pane-resizer commit-resizer" data-resizer="commit" role="separator" aria-label="Resize saved changes details" aria-orientation="vertical" tabindex="0"></div>
+      <section class="commit-diff-pane"><div class="diff-view" id="stashDiffView"><div class="commit-empty">Select a changed file</div></div></section>
+    </div>`, !!firstPath, previousDiff);
+    if (firstPath) await showBranchStashFile(ref, firstPath);
+    else $("#diffStats").innerHTML = "";
+    return true;
+  } catch (error) {
+    if (request === state.diffLoadSequence) toast("Unable to preview saved changes", error.message, "error");
+    return false;
+  } finally {
+    finishContentRequest(request);
+  }
+}
+
+function showBranchSwitchChoice(target) {
+  const repo = state.app?.repository;
+  if (!repo) return;
+  $("#modalEyebrow").textContent = "SWITCH BRANCH";
+  $("#modalTitle").textContent = `Switch to ${target}?`;
+  $("#modalBody").innerHTML = `<p class="branch-switch-copy"><b>${html(repo.branch)}</b> has uncommitted changes.</p>`;
+  $(".modal").style.width = "";
+  $("#modalFooter").innerHTML = `<button class="secondary-button" data-command="close-modal">Cancel</button><button class="secondary-button" id="bringBranchChanges" title="Carry the current uncommitted changes to ${html(target)}">Bring changes</button><button class="primary-button" id="leaveBranchChanges" title="Save the changes on ${html(repo.branch)} and switch with a clean working tree">Leave here</button>`;
+  window.gitdeskMotion.openOverlay($("#modalLayer"));
+
+  const run = async (mode, button) => {
+    button.disabled = true;
+    button.classList.add("busy");
+    const ok = await perform(
+      "branch-switch",
+      { ref: target, mode },
+      mode === "leave" ? "Changes saved and branch switched" : "Changes brought to branch",
+    );
+    if (ok && button.isConnected) closeModal();
+    else if (button.isConnected) {
+      button.disabled = false;
+      button.classList.remove("busy");
+    }
+  };
+  $("#bringBranchChanges").onclick = (event) => run("bring", event.currentTarget);
+  $("#leaveBranchChanges").onclick = (event) => run("leave", event.currentTarget);
+}
+
 function clearWorkingTreeContent() {
+  cancelContentRequest();
   $("#emptyContent").classList.remove("hidden");
   $("#diffView").classList.add("hidden");
   $("#commitDetail").classList.add("hidden");
+  $("#diffView").replaceChildren();
+  $("#commitDetail").replaceChildren();
   $("#conflictToolbar").classList.add("hidden");
   $("#openFileButton").classList.add("hidden");
   $("#revealFileButton").classList.add("hidden");
@@ -644,9 +1104,87 @@ function clearWorkingTreeContent() {
   $("#diffStats").textContent = "";
   state.currentDiff = "";
   state.currentParsedDiff = null;
+  state.workingReview = null;
+  state.diffStagingWarning = "";
   state.selectedDiffLines = new Set();
-  state.diffLoadSequence += 1;
   resetDiffSelectionDOM();
+}
+
+const fileRowMarkup = new WeakMap();
+const fileListContexts = new WeakMap();
+
+function updateFileRows(list, entries, files, emptyMarkup) {
+  const context = { repository: state.app?.repository?.path || "", filter: JSON.stringify([state.fileScope, state.fileFilter]) };
+  const previous = fileListContexts.get(list);
+  const changedRepository = previous?.repository !== context.repository;
+  const changedFilter = previous?.filter !== context.filter;
+  fileListContexts.set(list, context);
+  if (changedRepository) {
+    window.gitdeskMotion.cancel(list);
+    for (const child of list.children) window.gitdeskMotion.cancel(child);
+    list.replaceChildren();
+  }
+  const existing = new Map([...list.children].filter((node) => node.classList.contains("file-row")).map((row) => [row.dataset.rowKey, row]));
+  const counts = new Map();
+  const desired = entries.map(({ path, markup }) => {
+    const occurrence = counts.get(path) || 0;
+    counts.set(path, occurrence + 1);
+    return { key: JSON.stringify([path, occurrence]), markup };
+  });
+  const keys = new Set(desired.map((entry) => entry.key));
+  const knownPaths = new Set(files.map((file) => file.path));
+  const viewport = list.getBoundingClientRect();
+  const removed = [...existing].filter(([key]) => !keys.has(key)).map(([, row]) => ({ row, box: row.getBoundingClientRect() }));
+  for (const { row, box } of removed) {
+    if (!changedFilter && !knownPaths.has(row.dataset.file)) window.gitdeskMotion.removeRow(row, viewport, box);
+    else row.remove();
+  }
+  for (const ghost of list.querySelectorAll(":scope > .file-row-ghost")) {
+    if (keys.has(ghost.dataset.rowKey)) {
+      window.gitdeskMotion.cancel(ghost);
+      ghost.remove();
+    }
+  }
+  const changed = desired.filter(({ key, markup }) => !existing.has(key) || fileRowMarkup.get(existing.get(key)) !== markup);
+  const template = document.createElement("template");
+  template.innerHTML = changed.map((entry) => entry.markup).join("");
+  const fresh = new Map(changed.map((entry, index) => [entry.key, template.content.children[index]]));
+  const added = [];
+  let cursor = list.firstElementChild;
+  for (const { key, markup } of desired) {
+    let row = existing.get(key);
+    const next = fresh.get(key);
+    if (!row) {
+      row = next;
+      added.push(row);
+    } else if (next) {
+      row.className = next.className;
+      row.dataset.stageState = next.dataset.stageState;
+      if (row.innerHTML !== next.innerHTML) row.replaceChildren(...next.childNodes);
+    }
+    row.dataset.rowKey = key;
+    fileRowMarkup.set(row, markup);
+    while (cursor?.classList.contains("file-row-ghost")) cursor = cursor.nextElementSibling;
+    if (cursor !== row) list.insertBefore(row, cursor);
+    cursor = row.nextElementSibling;
+  }
+  const empty = list.querySelector(":scope > .tool-empty");
+  if (desired.length) empty?.remove();
+  else {
+    const kind = files.length ? "filter" : "clean";
+    if (empty?.dataset.emptyKind !== kind) {
+      empty?.remove();
+      template.innerHTML = emptyMarkup;
+      const notice = template.content.firstElementChild;
+      notice.dataset.emptyKind = kind;
+      list.append(notice);
+      window.gitdeskMotion.enter(notice);
+    }
+  }
+  if (added.length && !changedFilter) {
+    if (added.length === 1) window.gitdeskMotion.enter(added[0]);
+    else window.gitdeskMotion.enter(list);
+  } else if (changedRepository && added.length) window.gitdeskMotion.enter(list);
 }
 
 function renderFiles(files, preserveSelection) {
@@ -656,6 +1194,7 @@ function renderFiles(files, preserveSelection) {
   const previousScrollTop = list?.scrollTop || 0;
   const selectedPath = state.selectedFile?.path || "";
   const selectedMode = state.selectedFile?.staged;
+  const selectedView = state.selectedFile?.view;
   const currentSelected = selectedPath
     ? files.find((file) => file.path === selectedPath)
     : null;
@@ -669,9 +1208,10 @@ function renderFiles(files, preserveSelection) {
     state.selectedFile = {
       ...currentSelected,
       ...(typeof selectedMode === "boolean" ? { staged: selectedMode } : {}),
+      ...(selectedView ? { view: selectedView } : {}),
     };
   }
-  if (selectionRemoved && state.tab === "changes") clearWorkingTreeContent();
+  if ((selectionRemoved || !preserveSelection) && state.tab === "changes") clearWorkingTreeContent();
 
   $("#fileSummary").textContent = query || state.fileScope !== "all"
     ? `${filtered.length} of ${files.length} changed ${files.length === 1 ? "file" : "files"}`
@@ -679,26 +1219,21 @@ function renderFiles(files, preserveSelection) {
   $("#clearFileFilter").classList.toggle("hidden", !state.fileFilter);
 
   if (list) {
-    list.innerHTML = filtered.length
-      ? filtered
-          .map((file) => {
+    const entries = filtered.map((file) => {
             const indexChanged = isIndexChanged(file);
             const workChanged = isWorktreeChanged(file);
             const stageState = fileStageState(file);
             const selected = state.selectedFile?.path === file.path ? "selected" : "";
             const code = statusCode(file.conflicted ? "conflicted" : file.kind);
-            return `<div class="file-row ${selected} stage-${stageState} ${file.conflicted ? "conflicted" : ""}" data-file="${html(file.path)}" data-stage-state="${stageState}">
+            return { path: file.path, markup: `<div class="file-row ${selected} stage-${stageState} ${file.conflicted ? "conflicted" : ""}" data-file="${html(file.path)}" data-stage-state="${stageState}">
       ${stageToggleButton(file)}
-      <button class="file-path" data-file="${html(file.path)}"><strong>${html(basename(file.path))}</strong><small>${html(dirname(file.path))}${file.oldPath ? ` · from ${html(file.oldPath)}` : ""}</small></button>
+      <button class="file-path" data-file="${html(file.path)}"><strong>${html(basename(file.path))}</strong><small>${html(fileLocation(file))}</small></button>
       <div class="status-badges">${indexChanged ? `<span class="badge staged ${html(file.kind)}" title="Staged changes">${code}</span>` : ""}${workChanged ? `<span class="badge ${html(file.kind)}" title="Working tree changes">${code}</span>` : ""}<button class="tiny-button icon-only" data-file-menu="${html(file.path)}" aria-label="File actions" title="File actions">${icon("more-horizontal")}</button></div>
-    </div>`;
-          })
-          .join("")
-      : files.length
+    </div>` };
+          });
+    updateFileRows(list, entries, files, files.length
         ? '<div class="tool-empty"><strong>No matching files</strong><p>Adjust the filter or change scope.</p></div>'
-        : '<div class="tool-empty"><strong>Working tree is clean</strong><p>There are no local file changes.</p></div>';
-    // Rebuilding the rows after a Git operation must not jump a long changes
-    // list back to the top.
+        : '<div class="tool-empty"><strong>Working tree is clean</strong><p>There are no local file changes.</p></div>');
     list.scrollTop = Math.min(previousScrollTop, Math.max(0, list.scrollHeight - list.clientHeight));
   }
 
@@ -735,26 +1270,29 @@ async function loadDiff(file, quiet = false, renderFileList = true) {
   }
   const hasWorking = isWorktreeChanged(current);
   const hasStaged = isIndexChanged(current);
-  let staged = typeof file.staged === "boolean"
-    ? file.staged
-    : !hasWorking && hasStaged;
-  if (staged && !hasStaged) staged = false;
-  if (!staged && !hasWorking && hasStaged) staged = true;
-
-  const selected = { ...current, staged };
+  let view = file.view || "all";
+  if (current.conflicted) view = "working";
+  if (view === "staged" && !hasStaged) view = "all";
+  if (view === "working" && !hasWorking) view = "all";
+  const selected = { ...current, view, staged: view === "staged" };
+  const scrollTop = state.selectedFile?.path === selected.path ? $("#diffView").scrollTop : 0;
   state.selectedFile = selected;
   if (renderFileList) renderFiles(state.app.repository.files, true);
-  const requestID = ++state.diffLoadSequence;
-  if (!quiet) setBusy(true, `Loading ${file.path}…`);
+  const target = $("#diffView");
+  const key = JSON.stringify([state.app.repository.path, selected.path, view]);
+  const switching = target.dataset.diffKey !== key || target.classList.contains("hidden");
+  const requestID = beginContentRequest(quiet ? "" : `Loading ${file.path}…`, switching ? visibleContent() : null);
   try {
     const qs = new URLSearchParams({
       path: selected.path,
       staged: String(selected.staged),
       whitespace: String(!!state.app.preferences.hideWhitespace),
+      review: String(view === "all" && !current.conflicted),
     });
     const data = await api(`/api/diff?${qs}`);
     if (
       requestID !== state.diffLoadSequence ||
+      state.tab !== "changes" ||
       state.selectedFile?.path !== selected.path ||
       state.selectedFile?.staged !== selected.staged
     )
@@ -766,7 +1304,9 @@ async function loadDiff(file, quiet = false, renderFileList = true) {
     $("#contentTitle").textContent = selected.path;
     $("#contentSubtitle").textContent = current.conflicted
       ? "Unresolved merge conflict"
-      : selected.staged
+      : view === "all"
+        ? "All changes"
+        : selected.staged
         ? "Staged changes"
         : "Working tree changes";
     $("#contentKind").className = `status-dot ${current.conflicted ? "conflicted" : current.kind}`;
@@ -775,18 +1315,97 @@ async function loadDiff(file, quiet = false, renderFileList = true) {
     $("#conflictToolbar").classList.toggle("hidden", !current.conflicted);
     $("#stageModeButton").classList.remove("hidden");
     const stageModeLabel = $("span", $("#stageModeButton"));
-    if (stageModeLabel) stageModeLabel.textContent = selected.staged ? "Staged" : "Working tree";
+    const viewLabel = view === "all" ? "All changes" : selected.staged ? "Staged" : "Working tree";
+    if (stageModeLabel) stageModeLabel.textContent = viewLabel;
     $("#stageModeButton").disabled = !(hasStaged && hasWorking);
+    $("#stageModeButton").title = hasStaged && hasWorking
+      ? `Showing ${viewLabel}. Click to cycle All changes, Staged, and Working tree.`
+      : `Showing ${viewLabel}.`;
+    $("#stageModeButton").setAttribute("aria-label", `Diff view: ${viewLabel}`);
     state.selectedDiffLines = new Set();
     state.diffSelectionReady = false;
-    renderDiff(data.diff);
+    const review = view === "all" && !data.notice ? { ...prepareWorkingReview(data), path: selected.path } : null;
+    state.diffStagingWarning = review?.warning || (diffRequiresFileStaging(data.diff)
+      ? "This nested or type-changing diff uses file-level staging. Use the file checkbox." : "");
+    const reusable = review && target.firstElementChild && state.workingReview?.path === selected.path
+      && state.currentDiffTarget === "diffView" && state.currentDiff === review.text
+      && state.currentParsedDiff?.lines.length === review.parsed.lines.length
+      && state.currentParsedDiff.lines.every((line, index) => {
+        const next = review.parsed.lines[index];
+        return line.raw === next.raw && line.kind === next.kind && line.left === next.left
+          && line.right === next.right && line.hunkIndex === next.hunkIndex && line.stageable === next.stageable;
+      });
+    state.workingReview = review;
+    if (reusable) {
+      state.currentParsedDiff = review.parsed;
+      syncDiffSelectionUI();
+    } else {
+      renderDiff(review?.text ?? data.diff, target, data.notice);
+      target.scrollTop = scrollTop;
+    }
+    target.dataset.diffKey = key;
+    if (switching) finishContentMotion(target, !reusable);
   } catch (error) {
     if (requestID !== state.diffLoadSequence) return;
     $("#conflictToolbar").classList.add("hidden");
+    if (switching) {
+      $("#emptyContent").classList.add("hidden");
+      $("#commitDetail").classList.add("hidden");
+      target.classList.remove("hidden");
+      $("#contentTitle").textContent = selected.path;
+      $("#contentSubtitle").textContent = "Unable to load diff";
+      state.workingReview = null;
+      state.selectedDiffLines = new Set();
+      state.diffSelectionReady = false;
+      renderDiff("", target, error.message);
+      target.dataset.diffKey = key;
+      finishContentMotion(target, true);
+    }
     toast("Unable to show diff", error.message, "error");
   } finally {
-    if (!quiet && requestID === state.diffLoadSequence) setBusy(false);
+    finishContentRequest(requestID);
   }
+}
+
+let outgoingContent;
+
+function visibleContent() {
+  return $("#commitDetail:not(.hidden), #diffView:not(.hidden), #emptyContent:not(.hidden)");
+}
+
+function finishContentMotion(incoming, replaced = false) {
+  const previous = outgoingContent;
+  outgoingContent = null;
+  if (previous && previous !== incoming) window.gitdeskMotion.finishContentChange(previous);
+  window.gitdeskMotion.finishContentChange(incoming, replaced);
+}
+
+function beginContentRequest(message, outgoing = null) {
+  const request = ++state.diffLoadSequence;
+  if (outgoingContent !== outgoing) finishContentMotion();
+  if (outgoing) {
+    outgoingContent = outgoing;
+    window.gitdeskMotion.beginContentChange(outgoing);
+  }
+  if (message) {
+    state.contentRequestBusy = true;
+    setBusy(true, message);
+  }
+  return request;
+}
+
+function finishContentRequest(request) {
+  if (request !== state.diffLoadSequence) return;
+  finishContentMotion();
+  if (state.contentRequestBusy) {
+    state.contentRequestBusy = false;
+    setBusy(false);
+  }
+}
+
+function cancelContentRequest() {
+  finishContentRequest(state.diffLoadSequence);
+  state.diffLoadSequence += 1;
 }
 
 function isTechnicalDiffMeta(raw) {
@@ -888,9 +1507,14 @@ function highlightCode(raw) {
 }
 
 const isSelectableDiffLine = (line) =>
-  !!line && ["add", "del"].includes(line.kind);
+  !!line && line.stageable !== false && ["add", "del"].includes(line.kind);
 
-function diffSelectionAction() {
+function lineIsStaged(line) {
+  return typeof line?.staged === "boolean" ? line.staged : !!state.selectedFile?.staged;
+}
+
+function diffSelectionAction(lines = []) {
+  if (lines.length) return lines.every(lineIsStaged) ? "Unstage" : "Stage";
   return state.selectedFile?.staged ? "Unstage" : "Stage";
 }
 
@@ -914,22 +1538,17 @@ function hunkSelectionState(hunkIndex) {
 function lineSelectionButton(line) {
   if (!isSelectableDiffLine(line))
     return '<span class="line-select-spacer" aria-hidden="true"></span>';
-  const selected = state.selectedDiffLines.has(line.index);
-  const action = diffSelectionAction();
-  return `<button type="button" class="line-select-button ${selected ? "selected" : ""}" data-diff-select="${line.index}" role="checkbox" aria-checked="${selected}" aria-pressed="${selected}" title="${action} this changed line" aria-label="${action} line ${line.left || line.right}">${icon(selected ? "square-check" : "square")}</button>`;
+  const selected = lineIsStaged(line);
+  const action = selected ? "Unstage" : "Stage";
+  return `<button type="button" class="line-select-button ${selected ? "selected" : ""}" data-diff-select="${line.index}" role="checkbox" aria-checked="${selected}" aria-pressed="${selected}" title="${action} this changed line" aria-label="${action} line ${line.left || line.right}"></button>`;
 }
 
 function hunkSelectionButton(hunkIndex) {
   const selection = hunkSelectionState(hunkIndex);
   if (!selection.indexes.length) return "";
-  const action = diffSelectionAction();
-  const label = selection.all
-    ? "Clear hunk"
-    : selection.some
-      ? "Select remaining hunk lines"
-      : `Select hunk to ${action.toLowerCase()}`;
-  const iconName = selection.all ? "square-check" : selection.some ? "minus" : "square";
-  return `<button type="button" class="hunk-select-button ${selection.all ? "selected" : ""} ${selection.some ? "indeterminate" : ""}" data-diff-hunk="${hunkIndex}" role="checkbox" aria-checked="${selection.some ? "mixed" : String(selection.all)}" aria-pressed="${selection.all}" title="${label}">${icon(iconName)}<span>${label}</span></button>`;
+  const action = diffSelectionAction(selectableLinesForHunk(hunkIndex));
+  const label = `${action} hunk`;
+  return `<button type="button" class="hunk-select-button ${selection.all ? "selected" : ""} ${selection.some ? "indeterminate" : ""}" data-diff-hunk="${hunkIndex}" title="${label}"><span>${label}</span></button>`;
 }
 
 function renderUnified(parsed, selectable) {
@@ -944,7 +1563,9 @@ function renderUnified(parsed, selectable) {
         selectable && line.kind === "hunk"
           ? hunkSelectionButton(line.index)
           : "";
-      return `<div class="diff-line ${line.kind} ${state.selectedDiffLines.has(line.index) ? "line-selected" : ""}" ${selectableAttr}>${selectable ? `<span class="line-select-cell">${lineSelectionButton(line)}</span>` : ""}<span class="line-no">${line.left}</span><span class="line-no">${line.right}</span><span class="line-code"><span class="line-code-text">${highlightCode(line.raw)}</span>${hunkControl}</span></div>`;
+      const selected = selectable && isSelectableDiffLine(line)
+        && (lineIsStaged(line) || state.selectedDiffLines.has(line.index));
+      return `<div class="diff-line ${line.kind}" ${selectableAttr}>${selectable ? `<span class="line-select-cell">${lineSelectionButton(line)}</span>` : ""}<span class="line-no">${line.left}</span><span class="line-no">${line.right}</span><span class="line-code ${selected ? "line-selected" : ""}"><span class="line-code-text">${highlightCode(line.raw)}</span>${hunkControl}</span></div>`;
     })
     .join("")}</div>`;
 }
@@ -962,7 +1583,9 @@ function splitCell(line, side, selectable) {
     selectable && isSelectableDiffLine(line)
       ? `data-diff-line="${line.index}" title="Use the checkbox to select this line; drag line numbers to select a range"`
       : "";
-  return `${selectable ? `<span class="split-select ${line.kind}">${lineSelectionButton(line)}</span>` : ""}<span class="split-no ${line.kind}" ${selectableAttr}>${number}</span><span class="split-code ${line.kind} ${state.selectedDiffLines.has(line.index) ? "line-selected" : ""}" ${selectableAttr}>${highlightCode(source)}</span>`;
+  const selected = selectable && isSelectableDiffLine(line)
+    && (lineIsStaged(line) || state.selectedDiffLines.has(line.index));
+  return `${selectable ? `<span class="split-select ${line.kind}">${lineSelectionButton(line)}</span>` : ""}<span class="split-no ${line.kind}" ${selectableAttr}>${number}</span><span class="split-code ${line.kind} ${selected ? "line-selected" : ""}" ${selectableAttr}>${highlightCode(source)}</span>`;
 }
 
 function renderSplit(parsed, selectable) {
@@ -1016,36 +1639,31 @@ function updatePartialStageButton() {
   const bar = $("#lineStageBar");
   const hint = $("#lineStageHint");
   const parsed = state.currentParsedDiff;
-  const workingTreeDiff = state.currentDiffTarget === "diffView";
-  const hasSelectableLines =
-    !!parsed && parsed.lines.some((line) => isSelectableDiffLine(line));
-  const visible = workingTreeDiff && hasSelectableLines;
+  const workingDiff = state.currentDiffTarget === "diffView";
+  const hasSelectableLines = !!parsed && parsed.lines.some((line) => isSelectableDiffLine(line));
+  const warning = workingDiff ? state.diffStagingWarning : "";
+  const visible = workingDiff && (hasSelectableLines || warning);
   if (bar) bar.classList.toggle("hidden", !visible);
-  if (!button) return;
-  const count = state.selectedDiffLines.size;
-  const action = diffSelectionAction();
-  button.disabled = !visible || count === 0;
-  button.classList.toggle("hidden", !visible);
-  const label = count
-    ? `${action} ${count} selected ${count === 1 ? "line" : "lines"}`
-    : `${action} selected lines`;
-  const labelNode = $("span", button);
-  if (labelNode) labelNode.textContent = label;
-  else button.textContent = label;
-  button.title = count
-    ? `${action} only the selected changed lines`
-    : "Select individual lines using the checkboxes beside the diff";
+  // A line checkbox is the staging action now. Keep the old button in the DOM
+  // for compatibility with older shortcuts/tests, but never expose it in UI.
+  if (button) {
+    button.disabled = true;
+    button.classList.add("hidden");
+  }
   if (hint) {
-    hint.textContent = count
-      ? `${count} changed ${count === 1 ? "line is" : "lines are"} selected. Choose more lines or apply the partial change.`
-      : `Choose individual changed lines or select a whole hunk to ${action.toLowerCase()} only part of this file.`;
+    hint.textContent = warning || (state.selectedFile?.view === "all"
+      ? "Checkboxes stage or unstage a line. All changes stay visible."
+      : state.selectedFile?.staged
+      ? "Click a checked box to unstage a line."
+      : "Click a box to stage a line. Drag line numbers to select.");
   }
 }
 
-function renderDiff(text, target = $("#diffView")) {
+function renderDiff(text, target = $("#diffView"), notice = "") {
   if (!target) return;
   state.currentDiff = text || "";
   state.currentDiffTarget = target.id || "diffView";
+  target.dataset.diffNotice = notice;
   const selectable = state.currentDiffTarget === "diffView";
   target.classList.toggle(
     "wrap-lines",
@@ -1056,12 +1674,16 @@ function renderDiff(text, target = $("#diffView")) {
     state.currentParsedDiff = null;
     resetDiffSelectionDOM();
     target.innerHTML =
+      notice ? `<div class="tool-empty"><strong>Diff preview unavailable</strong><p>${html(notice)}</p></div>` :
       '<div class="tool-empty"><strong>No textual diff</strong><p>The file may be binary, empty, or unchanged in this area.</p></div>';
     $("#diffStats").innerHTML = "";
     updatePartialStageButton();
     return;
   }
-  const parsed = parseDiff(text);
+  const parsed = selectable && state.selectedFile?.view === "all" && state.workingReview?.path === state.selectedFile.path
+    ? state.workingReview.parsed : parseDiff(text);
+  if (selectable && state.diffStagingWarning)
+    parsed.lines.forEach((line) => { line.stageable = false; });
   state.currentParsedDiff = parsed;
   state.diffSelectionReady = true;
   $("#diffStats").innerHTML =
@@ -1074,8 +1696,133 @@ function renderDiff(text, target = $("#diffView")) {
   updatePartialStageButton();
 }
 
-function selectedLinesPatch() {
-  const parsed = state.currentParsedDiff;
+function renderInspectedDiff(target, text, notice, identity) {
+  const key = JSON.stringify(identity);
+  if (target.dataset.diffKey !== key) {
+    target.scrollTop = 0;
+    target.scrollLeft = 0;
+  }
+  renderDiff(text, target, notice);
+  target.dataset.diffKey = key;
+}
+
+function mapDiffNumbers(parsed, numbers, reverse = false) {
+  const explicit = new Map();
+  const hunks = [];
+  for (const line of parsed.lines) {
+    if (line.kind === "hunk") {
+      const match = line.raw.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+      if (!match) continue;
+      const oldStart = Number(match[1]), oldCount = Number(match[2] ?? 1);
+      const newStart = Number(match[3]), newCount = Number(match[4] ?? 1);
+      const start = reverse ? newStart : oldStart;
+      const count = reverse ? newCount : oldCount;
+      const otherStart = reverse ? oldStart : newStart;
+      const otherCount = reverse ? oldCount : newCount;
+      hunks.push({ start, count, end: start + (count ? count - 1 : 0), otherEnd: otherStart + (otherCount ? otherCount - 1 : 0) });
+    } else {
+      const from = reverse ? line.right : line.left;
+      const to = reverse ? line.left : line.right;
+      if (Number.isInteger(from)) explicit.set(from, Number.isInteger(to) ? to : null);
+    }
+  }
+  const mapped = new Map();
+  let hunk = 0, offset = 0;
+  for (const number of [...new Set(numbers)].sort((a, b) => a - b)) {
+    while (hunk < hunks.length && hunks[hunk].end < number) {
+      offset = hunks[hunk].otherEnd - hunks[hunk].end;
+      hunk++;
+    }
+    mapped.set(number, explicit.has(number) ? explicit.get(number) : number + offset);
+  }
+  return mapped;
+}
+
+function diffRequiresFileStaging(text) {
+  return (text.match(/^diff --git /gm) || []).length > 1 || /^Submodule /m.test(text);
+}
+
+function prepareWorkingReview(data) {
+  const parseSnapshot = (text) => text ? parseDiff(text) : { lines: [], additions: 0, deletions: 0 };
+  const parsed = parseSnapshot(data.diff);
+  const staged = parseSnapshot(data.stagedDiff);
+  const working = parseSnapshot(data.workingDiff);
+  const fileLevelOnly = [data.diff, data.stagedDiff, data.workingDiff].some(diffRequiresFileStaging);
+  if (fileLevelOnly) {
+    const lines = [];
+    for (const [label, snapshot] of [["Staged snapshot", staged], ["Working snapshot", working]]) {
+      if (!snapshot.lines.length) continue;
+      lines.push({ raw: label, kind: "meta", visible: true, left: "", right: "", index: lines.length });
+      const offset = lines.length;
+      for (const line of snapshot.lines)
+        lines.push({ ...line, index: lines.length, hunkIndex: line.hunkIndex >= 0 ? line.hunkIndex + offset : -1, stageable: false });
+    }
+    return {
+      parsed: { lines, additions: staged.additions + working.additions, deletions: staged.deletions + working.deletions },
+      text: data.diff || data.stagedDiff || data.workingDiff, staged, working, fingerprint: data.fingerprint,
+      warning: "This nested or type-changing diff uses file-level staging. Use the file checkbox.",
+    };
+  }
+  const changed = (diff, kind, key) => new Map(diff.lines.filter((line) => line.kind === kind).map((line) => [line[key], line]));
+  const stagedAdded = changed(staged, "add", "right"), stagedDeleted = changed(staged, "del", "left");
+  const workingAdded = changed(working, "add", "right"), workingDeleted = changed(working, "del", "left");
+  const toIndex = mapDiffNumbers(staged, parsed.lines.filter((line) => line.kind === "del").map((line) => line.left));
+  const fromWorking = mapDiffNumbers(working, parsed.lines.filter((line) => line.kind === "add").map((line) => line.right), true);
+  const represented = { staged: new Set(), working: new Set() };
+  const same = (a, b) => a && b && (a.raw === b.raw || data.whitespace && a.raw.replace(/\s/g, "") === b.raw.replace(/\s/g, ""));
+  for (const line of parsed.lines) {
+    if (!isSelectableDiffLine(line)) continue;
+    let source, original;
+    if (line.kind === "add") {
+      if (same(line, workingAdded.get(line.right))) {
+        source = "working"; original = workingAdded.get(line.right);
+      } else {
+        source = "staged"; original = stagedAdded.get(fromWorking.get(line.right));
+      }
+    } else if (same(line, stagedDeleted.get(line.left))) {
+      source = "staged"; original = stagedDeleted.get(line.left);
+    } else {
+      source = "working"; original = workingDeleted.get(toIndex.get(line.left));
+    }
+    if (!same(line, original)) throw new Error("The staged and working diff could not be matched. Refresh the repository and try again.");
+    Object.assign(line, { staged: source === "staged", reviewSource: source, reviewIndex: original.index });
+    represented[source].add(original.index);
+  }
+  for (const [source, diff, label] of [
+    ["staged", staged, "Staged changes not present in the working version"],
+    ["working", working, "Working changes relative to the index"],
+  ]) {
+    const missing = diff.lines.filter((line) => isSelectableDiffLine(line) && !represented[source].has(line.index));
+    if (!missing.length) {
+      if (!data.diff && !diff.lines.some(isSelectableDiffLine) && (source === "staged" ? data.stagedDiff : data.workingDiff))
+        parsed.lines.push({ raw: `${label} (binary or metadata changes)`, kind: "meta", visible: true, index: parsed.lines.length, left: "", right: "" });
+      continue;
+    }
+    const hunkIndex = parsed.lines.length;
+    parsed.lines.push({ raw: label, kind: "hunk", visible: true, index: hunkIndex, hunkIndex, left: "", right: "" });
+    for (const line of missing)
+      parsed.lines.push({ ...line, index: parsed.lines.length, hunkIndex, staged: source === "staged", reviewSource: source, reviewIndex: line.index });
+  }
+  parsed.additions = parsed.lines.filter((line) => line.kind === "add").length;
+  parsed.deletions = parsed.lines.filter((line) => line.kind === "del").length;
+  return { parsed, staged, working, text: data.diff || data.stagedDiff || data.workingDiff, fingerprint: data.fingerprint };
+}
+
+function reviewSelection(wholeHunks = false) {
+  const selected = state.currentParsedDiff.lines.filter((line) => state.selectedDiffLines.has(line.index) && isSelectableDiffLine(line));
+  const unstage = selected.length > 0 && selected.every(lineIsStaged);
+  const source = unstage ? "staged" : "working";
+  const parsed = state.workingReview[source];
+  const indexes = new Set(selected.filter((line) => line.reviewSource === source).map((line) => line.reviewIndex));
+  if (wholeHunks) {
+    const hunks = new Set([...indexes].map((index) => parsed.lines[index].hunkIndex));
+    for (const line of parsed.lines)
+      if (hunks.has(line.hunkIndex) && isSelectableDiffLine(line)) indexes.add(line.index);
+  }
+  return { patch: patchForLines(parsed, indexes, unstage), unstage };
+}
+
+function patchForLines(parsed, selectedIndexes, unstage) {
   if (!parsed) return "";
   const firstHunk = parsed.lines.findIndex((line) => line.kind === "hunk");
   if (firstHunk < 0) return "";
@@ -1083,7 +1830,6 @@ function selectedLinesPatch() {
     .slice(0, firstHunk)
     .map((line) => line.raw)
     .join("\n");
-  const unstage = !!state.selectedFile?.staged;
   const hunks = [];
   for (let index = firstHunk; index < parsed.lines.length; index += 1) {
     if (parsed.lines[index].kind !== "hunk") continue;
@@ -1094,7 +1840,7 @@ function selectedLinesPatch() {
     if (
       !body.some(
         (line) =>
-          state.selectedDiffLines.has(line.index) && isSelectableDiffLine(line),
+          selectedIndexes.has(line.index) && isSelectableDiffLine(line),
       )
     ) {
       index = cursor - 1;
@@ -1103,7 +1849,7 @@ function selectedLinesPatch() {
     const transformed = [];
     let previousIncluded = false;
     for (const line of body) {
-      const selected = state.selectedDiffLines.has(line.index);
+      const selected = selectedIndexes.has(line.index);
       if (line.kind === "add") {
         if (selected) {
           transformed.push(line.raw);
@@ -1140,6 +1886,11 @@ function selectedLinesPatch() {
   }
   const patchBody = hunks.join("\n");
   return header && patchBody ? `${header}\n${patchBody}\n` : "";
+}
+
+function selectedLinesPatch() {
+  if (state.selectedFile?.view === "all" && state.workingReview) return reviewSelection().patch;
+  return patchForLines(state.currentParsedDiff, state.selectedDiffLines, !!state.selectedFile?.staged);
 }
 
 function requestSelectionFrame(callback) {
@@ -1181,56 +1932,46 @@ function cacheDiffSelectionDOM(target) {
   };
   for (const button of $$('[data-diff-select]', target))
     pushDOMMap(cache.lineButtons, Number(button.dataset.diffSelect), button);
-  for (const node of $$('[data-diff-line]', target))
-    pushDOMMap(cache.lineNodes, Number(node.dataset.diffLine), node);
+  for (const node of $$('[data-diff-line]', target)) {
+    const highlight = node.classList.contains("diff-line")
+      ? node.lastElementChild
+      : node.classList.contains("split-code") ? node : null;
+    if (highlight) pushDOMMap(cache.lineNodes, Number(node.dataset.diffLine), highlight);
+  }
   for (const button of $$('[data-diff-hunk]', target))
     cache.hunkButtons.set(Number(button.dataset.diffHunk), button);
   state.diffSelectionDOM = cache;
 }
 
-function setSelectionIcon(button, name) {
-  const use = $("use", button);
-  if (use) use.setAttribute("href", `/assets/icons.svg#icon-${name}`);
-}
-
 function updateLineSelectionDOM(index) {
   const cache = state.diffSelectionDOM;
   if (!cache) return;
-  const selected = state.selectedDiffLines.has(index);
+  const staged = lineIsStaged(state.currentParsedDiff?.lines[index]);
   for (const button of cache.lineButtons.get(index) || []) {
-    button.classList.toggle("selected", selected);
-    button.setAttribute("aria-pressed", String(selected));
-    button.setAttribute("aria-checked", String(selected));
-    setSelectionIcon(button, selected ? "square-check" : "square");
+    if (button.classList.contains("selected") === staged) continue;
+    button.classList.toggle("selected", staged);
+    button.setAttribute("aria-pressed", String(staged));
+    button.setAttribute("aria-checked", String(staged));
+    const action = staged ? "Unstage" : "Stage";
+    const line = state.currentParsedDiff.lines[index];
+    button.title = `${action} this changed line`;
+    button.setAttribute("aria-label", `${action} line ${line.left || line.right}`);
   }
   for (const node of cache.lineNodes.get(index) || [])
-    node.classList.toggle("line-selected", selected);
+    node.classList.toggle("line-selected", staged || state.selectedDiffLines.has(index));
 }
 
 function updateHunkSelectionDOM(hunkIndex) {
   const button = state.diffSelectionDOM?.hunkButtons.get(hunkIndex);
   if (!button) return;
   const selection = hunkSelectionState(hunkIndex);
-  const action = diffSelectionAction();
-  const label = selection.all
-    ? "Clear hunk"
-    : selection.some
-      ? "Select remaining hunk lines"
-      : `Select hunk to ${action.toLowerCase()}`;
+  const action = diffSelectionAction(selectableLinesForHunk(hunkIndex));
+  const label = `${action} hunk`;
   button.classList.toggle("selected", selection.all);
   button.classList.toggle("indeterminate", selection.some);
-  button.setAttribute("aria-pressed", String(selection.all));
-  button.setAttribute(
-    "aria-checked",
-    selection.some ? "mixed" : String(selection.all),
-  );
   button.title = label;
   const labelNode = $("span", button);
   if (labelNode) labelNode.textContent = label;
-  setSelectionIcon(
-    button,
-    selection.all ? "square-check" : selection.some ? "minus" : "square",
-  );
 }
 
 function flushDiffSelectionUI() {
@@ -1315,45 +2056,70 @@ function clearSelectedDiffLines() {
 
 async function loadHistory(reset = false) {
   if (!state.app?.repository) return;
-  if (reset) {
-    state.historySkip = 0;
-    state.history = [];
-  }
+  const request = ++state.historyLoadSequence;
+  const list = $("#historyList");
+  const more = $("#historyMore");
+  more.disabled = true;
+  if (reset) window.gitdeskMotion.beginContentChange(list);
   setBusy(true, "Loading history…");
   try {
     const qs = new URLSearchParams({
       limit: "100",
-      skip: String(state.historySkip),
+      skip: String(reset ? 0 : state.historySkip),
       query: state.historyQuery,
     });
     const items = await api(`/api/history?${qs}`);
+    if (request !== state.historyLoadSequence) return;
+    const previousLength = reset ? 0 : state.history.length;
+    if (reset) state.history = [];
     state.history.push(...items);
-    state.historySkip += items.length;
-    renderHistory();
-    $("#historyMore").disabled = items.length < 100;
+    state.historySkip = state.history.length;
+    renderHistory(previousLength);
+    more.disabled = items.length < 100;
+    if (reset && !items.length && state.tab === "history" && outgoingContent?.id === "diffView") {
+      clearWorkingTreeContent();
+      $("#contentTitle").textContent = "No commits found";
+    }
     if (
       reset &&
+      state.tab === "history" &&
       items.length &&
       !state.history.some((commit) => commit.oid === state.selectedCommit)
     ) {
-      void showCommit(items[0].oid);
+      const contentRequest = state.diffLoadSequence;
+      // Give the list a frame before requesting the first commit.
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (request === state.historyLoadSequence && state.tab === "history"
+        && contentRequest === state.diffLoadSequence
+        && !state.history.some((commit) => commit.oid === state.selectedCommit))
+        await showCommit(items[0].oid, { openingHistory: true });
     }
   } catch (error) {
+    if (request !== state.historyLoadSequence) return;
+    more.disabled = state.history.length < 100;
+    if (state.tab === "history" && outgoingContent?.id === "diffView") {
+      clearWorkingTreeContent();
+      $("#contentTitle").textContent = "Unable to load history";
+    }
     toast("Unable to load history", error.message, "error");
   } finally {
-    setBusy(false);
+    if (request === state.historyLoadSequence) {
+      window.gitdeskMotion.finishContentChange(list);
+      if (!state.contentRequestBusy) setBusy(false);
+    }
   }
 }
 
-function renderHistory() {
+function renderHistory(previousLength) {
+  const list = $("#historyList");
   if (!state.history.length) {
-    $("#historyList").innerHTML =
-      '<div class="tool-empty">No commits found.</div>';
+    list.innerHTML = '<div class="tool-empty">No commits found.</div>';
+    window.gitdeskMotion.finishContentChange(list, true);
     return;
   }
-  let day = "";
+  let day = previousLength ? historyDay(state.history[previousLength - 1].date) : "";
   const rows = [];
-  for (const commit of state.history) {
+  for (const commit of state.history.slice(previousLength)) {
     const commitDay = historyDay(commit.date);
     if (commitDay !== day) {
       day = commitDay;
@@ -1379,7 +2145,25 @@ function renderHistory() {
       <span class="history-tail"><code class="history-sha">${html(shortOID(commit.oid))}</code>${commit.unpushed ? `<span class="unpushed-marker" title="This commit has not been pushed" aria-label="Unpushed commit">${icon("arrow-up")}</span>` : ""}</span>
     </button>`);
   }
-  $("#historyList").innerHTML = rows.join("");
+  if (previousLength) {
+    const lastRow = list.lastElementChild;
+    list.insertAdjacentHTML("beforeend", rows.join(""));
+    const bottom = list.getBoundingClientRect().bottom;
+    for (let row = lastRow?.nextElementSibling; row && row.getBoundingClientRect().top < bottom; row = row.nextElementSibling) {
+      window.gitdeskMotion.enter(row);
+    }
+  } else {
+    list.innerHTML = rows.join("");
+    window.gitdeskMotion.finishContentChange(list, true);
+  }
+}
+
+function syncHistorySelection() {
+  const selected = new Set(state.selectedCommits);
+  $$("[data-commit]", $("#historyList")).forEach((row) => {
+    row.classList.toggle("selected", selected.has(row.dataset.commit));
+    row.classList.toggle("active", row.dataset.commit === state.selectedCommit);
+  });
 }
 
 function applyCommitPaneState() {
@@ -1402,10 +2186,56 @@ function applyCommitPaneState() {
   }
 }
 
-async function showCommit(id, { preserveSelection = false } = {}) {
-  setBusy(true, "Loading commit…");
+function replaceCommitInspector(markup, hasFiles, previousDiff) {
+  const detail = $("#commitDetail");
+  const current = $(".commit-inspector", detail);
+  if (hasFiles && previousDiff && current?.contains(previousDiff.node)) {
+    const template = document.createElement("template");
+    template.innerHTML = markup;
+    const incoming = template.content.firstElementChild;
+    const previousAside = $(".commit-file-pane", current);
+    const nextAside = $(".commit-file-pane", incoming);
+    previousAside.replaceWith(nextAside);
+    current.className = incoming.className;
+    previousDiff.node.id = $(".commit-diff-pane .diff-view", incoming).id;
+    $(".commit-resizer", current).setAttribute("aria-label",
+      $(".commit-resizer", incoming).getAttribute("aria-label"));
+    applyCommitPaneState();
+    window.gitdeskMotion.finishContentChange(nextAside, true);
+    return;
+  }
+
+  const oldRows = document.createDocumentFragment();
+  if (hasFiles && previousDiff) oldRows.append(...previousDiff.node.childNodes);
+  detail.innerHTML = markup;
+  const next = $(".commit-diff-pane .diff-view", detail);
+  if (hasFiles) {
+    next.replaceChildren(oldRows);
+    if (previousDiff) {
+      next.classList.toggle("wrap-lines", previousDiff.node.classList.contains("wrap-lines"));
+      next.scrollTop = previousDiff.top;
+      next.scrollLeft = previousDiff.left;
+      window.gitdeskMotion.beginContentChange(next);
+    }
+  }
+  applyCommitPaneState();
+  finishContentMotion(detail, true);
+}
+
+function visibleDiff() {
+  const pane = visibleContent();
+  const node = pane?.id === "commitDetail" ? $(".commit-diff-pane .diff-view", pane)
+    : pane?.id === "diffView" ? pane : null;
+  return node ? { node, top: node.scrollTop, left: node.scrollLeft } : null;
+}
+
+async function showCommit(id, { preserveSelection = false, openingHistory = false } = {}) {
+  const request = beginContentRequest("Loading commit…", visibleDiff()?.node || visibleContent());
   try {
     const data = await api(`/api/commit?id=${encodeURIComponent(id)}`);
+    if (request !== state.diffLoadSequence || state.tab !== "history") return;
+    const firstPath = data.files[0]?.path;
+    const previousDiff = visibleDiff();
     state.selectedCommit = id;
     if (!preserveSelection) {
       state.selectedCommits = [id];
@@ -1413,7 +2243,7 @@ async function showCommit(id, { preserveSelection = false } = {}) {
       state.selectedRange = null;
     }
     state.selectedCommitFile = null;
-    renderHistory();
+    syncHistorySelection();
     const c = data.commit;
     $("#emptyContent").classList.add("hidden");
     $("#diffView").classList.add("hidden");
@@ -1429,7 +2259,7 @@ async function showCommit(id, { preserveSelection = false } = {}) {
     $("#contentKind").className = "status-dot added";
     $("#stageModeButton").classList.add("hidden");
     const refs = refLabels(c.refs);
-    $("#commitDetail").innerHTML = `<div class="commit-inspector">
+    replaceCommitInspector(`<div class="commit-inspector">
       <aside class="commit-file-pane">
         <div class="commit-summary">
           <div class="commit-summary-kicker"><span>Commit</span><code>${html(shortOID(c.oid))}</code></div>
@@ -1450,21 +2280,26 @@ async function showCommit(id, { preserveSelection = false } = {}) {
               f,
             ) => `<button class="commit-file" data-commit-file="${html(f.path)}" data-ref="${html(c.oid)}" title="${html(f.path)}">
               <span class="badge ${html(f.kind)}">${html(statusCode(f.kind))}</span>
-              <span class="commit-file-copy"><strong>${html(basename(f.path))}</strong><small>${html(dirname(f.path))}${f.oldPath ? ` · from ${html(f.oldPath)}` : ""}</small></span>
+              <span class="commit-file-copy"><strong>${html(basename(f.path))}</strong><small>${html(fileLocation(f))}</small></span>
             </button>`,
           )
           .join("")}</div>
       </aside>
       <div class="pane-resizer commit-resizer" data-resizer="commit" role="separator" aria-label="Resize commit details" aria-orientation="vertical" tabindex="0"></div>
       <section class="commit-diff-pane"><div class="diff-view" id="commitDiffView"><div class="commit-empty">Select a changed file</div></div></section>
-    </div>`;
-    applyCommitPaneState();
-    if (data.files.length) await showCommitFile(c.oid, data.files[0].path, c);
+    </div>`, !!firstPath, previousDiff);
+    if (openingHistory && firstPath) {
+      // Paint the inspector before the first patch can take over the frame.
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (request !== state.diffLoadSequence || state.tab !== "history") return;
+    }
+    if (firstPath) await showCommitFile(c.oid, firstPath, c);
     else $("#diffStats").innerHTML = "";
   } catch (error) {
+    if (request !== state.diffLoadSequence) return;
     toast("Unable to show commit", error.message, "error");
   } finally {
-    setBusy(false);
+    finishContentRequest(request);
   }
 }
 
@@ -1476,17 +2311,20 @@ async function showCommitRange(commitIDs) {
   }
   const newest = commits[0];
   const oldest = commits[commits.length - 1];
-  setBusy(true, `Loading ${commits.length} commits…`);
+  const request = beginContentRequest(`Loading ${commits.length} commits…`, visibleDiff()?.node || visibleContent());
   try {
     const qs = new URLSearchParams({ from: oldest.oid, to: newest.oid });
     const data = await api(`/api/commit-range?${qs}`);
+    if (request !== state.diffLoadSequence || state.tab !== "history") return;
+    const firstPath = data.files[0]?.path;
+    const previousDiff = visibleDiff();
     state.selectedRange = {
       from: oldest.oid,
       to: newest.oid,
       commits: commits.map((commit) => commit.oid),
     };
     state.selectedCommitFile = null;
-    renderHistory();
+    syncHistorySelection();
     $("#emptyContent").classList.add("hidden");
     $("#diffView").classList.add("hidden");
     $("#commitDetail").classList.remove("hidden");
@@ -1500,7 +2338,7 @@ async function showCommitRange(commitIDs) {
     $("#contentSubtitle").textContent =
       `${oldest.subject} → ${newest.subject} · ${data.files.length} changed ${data.files.length === 1 ? "file" : "files"}`;
     $("#contentKind").className = "status-dot added";
-    $("#commitDetail").innerHTML = `<div class="commit-inspector range-inspector">
+    replaceCommitInspector(`<div class="commit-inspector range-inspector">
       <aside class="commit-file-pane">
         <div class="commit-summary range-summary">
           <div class="commit-summary-kicker"><span>Selected range</span><code>${commits.length} commits</code></div>
@@ -1518,43 +2356,51 @@ async function showCommitRange(commitIDs) {
           .map(
             (file) => `<button class="commit-file" data-range-file="${html(file.path)}" data-from="${html(oldest.oid)}" data-to="${html(newest.oid)}" title="${html(file.path)}">
               <span class="badge ${html(file.kind)}">${html(statusCode(file.kind))}</span>
-              <span class="commit-file-copy"><strong>${html(basename(file.path))}</strong><small>${html(dirname(file.path))}${file.oldPath ? ` · from ${html(file.oldPath)}` : ""}</small></span>
+              <span class="commit-file-copy"><strong>${html(basename(file.path))}</strong><small>${html(fileLocation(file))}</small></span>
             </button>`,
           )
           .join("")}</div>
       </aside>
       <div class="pane-resizer commit-resizer" data-resizer="commit" role="separator" aria-label="Resize commit details" aria-orientation="vertical" tabindex="0"></div>
       <section class="commit-diff-pane"><div class="diff-view" id="commitDiffView"><div class="commit-empty">Select a changed file</div></div></section>
-    </div>`;
-    applyCommitPaneState();
-    if (data.files.length)
-      await showRangeFile(oldest.oid, newest.oid, data.files[0].path);
+    </div>`, !!firstPath, previousDiff);
+    if (firstPath) await showRangeFile(oldest.oid, newest.oid, firstPath);
     else $("#diffStats").innerHTML = "";
   } catch (error) {
+    if (request !== state.diffLoadSequence) return;
     toast("Unable to show commit range", error.message, "error");
   } finally {
-    setBusy(false);
+    finishContentRequest(request);
   }
 }
 
 async function showRangeFile(from, to, path) {
-  setBusy(true, `Loading ${path}…`);
+  const request = beginContentRequest(`Loading ${path}…`, $("#commitDiffView"));
   try {
     const qs = new URLSearchParams({ from, to, path });
     const data = await api(`/api/diff?${qs}`);
-    state.selectedCommitFile = path;
-    $$('[data-range-file]', $("#commitDetail")).forEach((item) =>
-      item.classList.toggle("selected", item.dataset.rangeFile === path),
-    );
-    $("#contentTitle").textContent = path;
-    $("#contentSubtitle").textContent =
-      `Combined changes across ${state.selectedCommits.length} commits · ${shortOID(from)}…${shortOID(to)}`;
-    renderDiff(data.diff, $("#commitDiffView"));
+    if (request !== state.diffLoadSequence || state.tab !== "history") return;
+    renderRangeFile(from, to, path, data);
+    finishContentMotion($("#commitDiffView"), true);
   } catch (error) {
+    if (request !== state.diffLoadSequence) return;
+    renderRangeFile(from, to, path, { diff: "", notice: error.message });
+    finishContentMotion($("#commitDiffView"), true);
     toast("Unable to show range diff", error.message, "error");
   } finally {
-    setBusy(false);
+    finishContentRequest(request);
   }
+}
+
+function renderRangeFile(from, to, path, data) {
+  state.selectedCommitFile = path;
+  $$('[data-range-file]', $("#commitDetail")).forEach((item) =>
+    item.classList.toggle("selected", item.dataset.rangeFile === path),
+  );
+  $("#contentTitle").textContent = path;
+  $("#contentSubtitle").textContent =
+    `Combined changes across ${state.selectedCommits.length} commits · ${shortOID(from)}…${shortOID(to)}`;
+  renderInspectedDiff($("#commitDiffView"), data.diff, data.notice, [from, to, path]);
 }
 
 async function selectHistoryCommit(commitID, event) {
@@ -1576,31 +2422,40 @@ async function selectHistoryCommit(commitID, event) {
     .slice(start, end + 1)
     .map((commit) => commit.oid);
   state.selectedCommit = commitID;
-  renderHistory();
+  syncHistorySelection();
   await showCommitRange(state.selectedCommits);
 }
 
 async function showCommitFile(commit, path, commitData = null) {
-  setBusy(true, `Loading ${path}…`);
+  const request = beginContentRequest(`Loading ${path}…`, $("#commitDiffView"));
   try {
     const qs = new URLSearchParams({ path, commit });
     const data = await api(`/api/diff?${qs}`);
-    state.selectedCommitFile = path;
-    $$("[data-commit-file]", $("#commitDetail")).forEach((item) =>
-      item.classList.toggle("selected", item.dataset.commitFile === path),
-    );
-    $("#contentTitle").textContent = path;
-    const current =
-      commitData || state.history.find((item) => item.oid === commit);
-    $("#contentSubtitle").textContent = current
-      ? `${current.subject} · ${current.author} · ${shortOID(commit)}`
-      : `Changes in ${shortOID(commit)}`;
-    renderDiff(data.diff, $("#commitDiffView"));
+    if (request !== state.diffLoadSequence || state.tab !== "history") return;
+    renderCommitFile(commit, path, data, commitData);
+    finishContentMotion($("#commitDiffView"), true);
   } catch (error) {
+    if (request !== state.diffLoadSequence) return;
+    renderCommitFile(commit, path, { diff: "", notice: error.message }, commitData);
+    finishContentMotion($("#commitDiffView"), true);
     toast("Unable to show commit file", error.message, "error");
   } finally {
-    setBusy(false);
+    finishContentRequest(request);
   }
+}
+
+function renderCommitFile(commit, path, data, commitData) {
+  state.selectedCommitFile = path;
+  $$("[data-commit-file]", $("#commitDetail")).forEach((item) =>
+    item.classList.toggle("selected", item.dataset.commitFile === path),
+  );
+  $("#contentTitle").textContent = path;
+  const current =
+    commitData || state.history.find((item) => item.oid === commit);
+  $("#contentSubtitle").textContent = current
+    ? `${current.subject} · ${current.author} · ${shortOID(commit)}`
+    : `Changes in ${shortOID(commit)}`;
+  renderInspectedDiff($("#commitDiffView"), data.diff, data.notice, [commit, path]);
 }
 
 async function perform(
@@ -1615,7 +2470,9 @@ async function perform(
   }
   setBusy(true, success.replace(/ completed$/, "…"));
   try {
-    const data = await api("/api/action", {
+    const request = ["fetch", "pull", "push", "branch-publish", "tag-push", "update-from-default", "resolve-divergence"].includes(name)
+      ? remoteOperation : api;
+    const data = await request("/api/action", {
       method: "POST",
       body: { name, ...values },
     });
@@ -1623,7 +2480,7 @@ async function perform(
       toast(success, data.output?.trim().split("\n").slice(-1)[0] || "");
     if (refreshState) {
       const appliedFastStatus = data.status
-        ? mergeWorkingTreeStatus(data.status, true)
+        ? await mergeWorkingTreeStatus(data.status, true)
         : false;
       if (!appliedFastStatus) await refresh({ quiet: true });
     }
@@ -1636,6 +2493,15 @@ async function perform(
       renderDrawer();
     return true;
   } catch (error) {
+    if (
+      name === "push" &&
+      !values.force &&
+      error.code === "GIT_PUSH_REJECTED_NON_FAST_FORWARD"
+    ) {
+      await reviewForcePush(values, error);
+      return false;
+    }
+    if (name === "resolve-divergence") await refresh({ quiet: true });
     const handled = await handleGitOperationError(error, () =>
       perform(name, values, success, { refreshState, refreshHistory, notify }),
     );
@@ -1647,10 +2513,13 @@ async function perform(
 }
 
 function openPopover(anchor, content, width = 310) {
+  state.popoverAnchor?.setAttribute("aria-expanded", "false");
+  state.popoverAnchor = anchor;
+  anchor.setAttribute("aria-expanded", "true");
   const pop = $("#popover");
   pop.innerHTML = content;
   pop.style.width = `${width}px`;
-  pop.classList.remove("hidden");
+  window.gitdeskMotion.openOverlay(pop);
   const rect = anchor.getBoundingClientRect();
   let left = Math.min(rect.left, window.innerWidth - width - 8);
   let top = rect.bottom + 5;
@@ -1661,10 +2530,12 @@ function openPopover(anchor, content, width = 310) {
 }
 
 function openPopoverAt(x, y, content, width = 270) {
+  state.popoverAnchor?.setAttribute("aria-expanded", "false");
+  state.popoverAnchor = null;
   const pop = $("#popover");
   pop.innerHTML = content;
   pop.style.width = `${width}px`;
-  pop.classList.remove("hidden");
+  window.gitdeskMotion.openOverlay(pop);
   const left = Math.min(x, window.innerWidth - width - 8);
   const top = Math.min(y, window.innerHeight - pop.offsetHeight - 8);
   pop.style.left = `${Math.max(8, left)}px`;
@@ -1695,15 +2566,19 @@ function changesContextMenu(x, y) {
 }
 
 function diffLineContextMenu(x, y) {
-  const staged = !!state.selectedFile?.staged;
+  const lines = state.currentParsedDiff?.lines.filter((line) => state.selectedDiffLines.has(line.index) && isSelectableDiffLine(line)) || [];
+  const staged = diffSelectionAction(lines) === "Unstage";
+  const canDiscard = !lines.some(lineIsStaged);
   openPopoverAt(x, y,
-    `<button class="popover-item" data-line-action="apply">${staged ? "Unstage" : "Stage"} Selected Lines</button><button class="popover-item" data-line-action="discard" ${staged ? "disabled" : ""}>Discard Selected Lines…</button>`,
+    `<button class="popover-item" data-line-action="apply">${staged ? "Unstage" : "Stage"} Selected Lines</button><button class="popover-item" data-line-action="discard" ${canDiscard ? "" : "disabled"}>Discard Selected Lines…</button>`,
     250,
   );
 }
 
 function closePopover() {
-  $("#popover").classList.add("hidden");
+  state.popoverAnchor?.setAttribute("aria-expanded", "false");
+  state.popoverAnchor = null;
+  window.gitdeskMotion.closeOverlay($("#popover"), 140);
 }
 
 function repositoryPopover(anchor) {
@@ -1835,7 +2710,7 @@ function showModal({
   $(".modal").style.width = wide ? "min(760px,100%)" : "";
   $("#modalFooter").innerHTML =
     `<button class="secondary-button" data-command="close-modal">Cancel</button><button class="${danger ? "danger-button" : "primary-button"}" id="modalSubmit">${html(submit)}</button>`;
-  $("#modalLayer").classList.remove("hidden");
+  window.gitdeskMotion.openOverlay($("#modalLayer"));
   const submitButton = $("#modalSubmit");
   submitButton.onclick = async () => {
     const form = $("form", $("#modalBody"));
@@ -1845,7 +2720,7 @@ function showModal({
     submitButton.classList.add("busy");
     try {
       const ok = await onSubmit(values, form);
-      if (ok !== false) closeModal();
+      if (ok !== false && submitButton.isConnected) closeModal();
     } finally {
       if (submitButton.isConnected) {
         submitButton.disabled = false;
@@ -1853,16 +2728,17 @@ function showModal({
       }
     }
   };
-  setTimeout(
-    () =>
-      $("input:not([type=checkbox]),textarea,select", $("#modalBody"))?.focus(),
-    30,
-  );
+  const initialInput = $("input:not([type=checkbox]),textarea,select", $("#modalBody"));
+  setTimeout(() => {
+    if (initialInput?.isConnected && !$("#modalLayer").contains(document.activeElement))
+      initialInput.focus();
+  }, 30);
 }
 
 function closeModal() {
-  $("#modalLayer").classList.add("hidden");
-  $("#modalBody").innerHTML = "";
+  window.gitdeskMotion.closeOverlay($("#modalLayer"), 160, () => {
+    $("#modalBody").innerHTML = "";
+  });
 }
 
 function field(name, label, value = "", options = {}) {
@@ -2028,8 +2904,10 @@ async function openPath(path) {
     state.selectedFile = null;
     await refresh({ quiet: true, preserveSelection: false });
     toast("Repository opened", path);
+    return true;
   } catch (error) {
     toast("Could not open repository", error.message, "error");
+    return false;
   } finally {
     setBusy(false);
   }
@@ -2041,10 +2919,7 @@ const dialogs = {
       title: "Open a repository",
       body: `<form class="form-grid"><div class="field"><label>Repository directory</label><div class="path-control"><input name="path" id="openRepoPath" required placeholder="/home/you/projects/repository"><button type="button" class="secondary-button" data-pick="#openRepoPath">Browse</button></div><small>Choose any directory inside an existing Git worktree.</small></div></form>`,
       submit: "Open repository",
-      onSubmit: async (v) => {
-        await openPath(v.path);
-        return true;
-      },
+      onSubmit: (v) => openPath(v.path),
     });
   },
   cloneRepository() {
@@ -2057,7 +2932,7 @@ const dialogs = {
       onSubmit: async (v) => {
         setBusy(true, "Cloning repository…");
         try {
-          await api("/api/repositories/clone", {
+          await remoteOperation("/api/repositories/clone", {
             method: "POST",
             body: {
               URL: v.URL,
@@ -2209,7 +3084,7 @@ const dialogs = {
     showModal({
       title: "Settings",
       wide: true,
-      body: `<form class="form-grid two"><div class="field"><label>Theme</label><select name="theme"><option value="dark" ${p.theme === "dark" ? "selected" : ""}>Dark</option><option value="light" ${p.theme === "light" ? "selected" : ""}>Light</option><option value="system" ${p.theme === "system" ? "selected" : ""}>System</option></select></div><div class="field"><label>Diff layout</label><select name="diffMode"><option value="unified" ${p.diffMode === "unified" ? "selected" : ""}>Unified</option><option value="split" ${p.diffMode === "split" ? "selected" : ""}>Split</option></select></div>${field("editor", "Editor command", p.editor || "", { placeholder: "code" })}${field("terminal", "Terminal command", p.terminal || "", { placeholder: "gnome-terminal" })}<label><input type="checkbox" name="wrapDiff" value="true" ${p.wrapDiff !== false ? "checked" : ""}> Wrap long diff lines</label><label><input type="checkbox" name="hideWhitespace" value="true" ${p.hideWhitespace ? "checked" : ""}> Hide whitespace-only changes</label><label><input type="checkbox" name="confirmDiscard" value="true" ${p.confirmDiscard ? "checked" : ""}> Confirm discarded changes</label><label><input type="checkbox" name="confirmForcePush" value="true" ${p.confirmForcePush ? "checked" : ""}> Confirm force pushes</label><label><input type="checkbox" name="defaultPullRebase" value="true" ${p.defaultPullRebase ? "checked" : ""}> Rebase by default when pulling</label></form>`,
+      body: `<form class="form-grid two"><div class="field"><label>Theme</label><select name="theme"><option value="dark" ${p.theme === "dark" ? "selected" : ""}>Dark</option><option value="light" ${p.theme === "light" ? "selected" : ""}>Light</option><option value="system" ${p.theme === "system" ? "selected" : ""}>System</option></select></div><div class="field"><label>Diff layout</label><select name="diffMode"><option value="unified" ${p.diffMode === "unified" ? "selected" : ""}>Unified</option><option value="split" ${p.diffMode === "split" ? "selected" : ""}>Split</option></select></div>${field("editor", "Editor command", p.editor || "", { placeholder: "code" })}${field("terminal", "Terminal command", p.terminal || "", { placeholder: "gnome-terminal" })}<label><input type="checkbox" name="wrapDiff" value="true" ${p.wrapDiff !== false ? "checked" : ""}> Wrap long diff lines</label><label><input type="checkbox" name="hideWhitespace" value="true" ${p.hideWhitespace ? "checked" : ""}> Hide whitespace-only changes</label><label><input type="checkbox" name="confirmDiscard" value="true" ${p.confirmDiscard ? "checked" : ""}> Confirm discarded changes</label><label><input type="checkbox" name="defaultPullRebase" value="true" ${p.defaultPullRebase ? "checked" : ""}> Rebase by default when pulling</label></form>`,
       submit: "Save settings",
       onSubmit: async (v) => {
         try {
@@ -2221,7 +3096,7 @@ const dialogs = {
             wrapDiff: v.wrapDiff === "true",
             hideWhitespace: v.hideWhitespace === "true",
             confirmDiscard: v.confirmDiscard === "true",
-            confirmForcePush: v.confirmForcePush === "true",
+            confirmForcePush: p.confirmForcePush,
             defaultPullRebase: v.defaultPullRebase === "true",
           };
           await api("/api/preferences", { method: "POST", body: preferences });
@@ -2229,7 +3104,7 @@ const dialogs = {
           applyTheme();
           const target =
             document.getElementById(state.currentDiffTarget) || $("#diffView");
-          if (state.currentDiff) renderDiff(state.currentDiff, target);
+          if (state.currentDiff) renderDiff(state.currentDiff, target, target?.dataset.diffNotice);
           toast("Settings saved");
           return true;
         } catch (e) {
@@ -2242,33 +3117,63 @@ const dialogs = {
   patchEditor() {
     if (!state.selectedFile) return;
     const current = state.selectedFile;
+    const staged = current.view === "all" ? isIndexChanged(current) && !isWorktreeChanged(current) : current.staged;
     api(
-      `/api/diff?${new URLSearchParams({ path: current.path, staged: String(current.staged) })}`,
+      `/api/diff?${new URLSearchParams({ path: current.path, staged: String(staged) })}`,
     )
-      .then((data) =>
+      .then((data) => {
+        if (data.notice) throw new Error(data.notice);
         showModal({
           title: "Apply a partial patch",
           wide: true,
-          body: `<div class="notice">Edit this unified patch to keep only the hunks you want. Git will recount hunk sizes before applying it.</div><form class="form-grid"><div class="field"><label>Patch</label><textarea name="patch" rows="20" style="font-family:var(--mono)">${html(data.diff)}</textarea></div><div class="field"><label>Apply to</label><select name="mode"><option value="staged">Staging area</option><option value="reverse">Reverse from working tree</option></select></div></form>`,
+          body: `<div class="notice">Edit this ${staged ? "staged" : "working-tree"} patch to keep only the hunks you want. Git will recount hunk sizes before applying it.</div><form class="form-grid"><div class="field"><label>Patch</label><textarea name="patch" rows="20" style="font-family:var(--mono)">${html(data.diff)}</textarea></div><div class="field"><label>Apply to</label><select name="mode">${staged ? '<option value="unstage">Unstage from staging area</option>' : '<option value="staged">Staging area</option><option value="reverse">Reverse from working tree</option>'}</select></div></form>`,
           submit: "Apply patch",
           onSubmit: (v) => perform("apply-patch", v, "Patch applied"),
-        }),
-      )
+        });
+      })
       .catch((e) => toast("Unable to load patch", e.message, "error"));
   },
 };
 
+let drawerTransition;
+
 function openDrawer(tab = "branches") {
+  clearTimeout(drawerTransition);
+  window.gitdeskMotion.finishContentChange($("#drawerContent"));
   if (!state.app?.repository) {
     toast("Open a repository first", "Repository tools need an active Git worktree.", "error");
     return;
   }
   state.drawer = tab;
-  $("#drawerLayer").classList.remove("hidden");
+  window.gitdeskMotion.openOverlay($("#drawerLayer"));
   renderDrawer();
+  restartMotion($("#drawerContent"));
 }
 function closeDrawer() {
-  $("#drawerLayer").classList.add("hidden");
+  clearTimeout(drawerTransition);
+  window.gitdeskMotion.finishContentChange($("#drawerContent"));
+  window.gitdeskMotion.closeOverlay($("#drawerLayer"), 170);
+}
+
+function switchDrawerTab(tab) {
+  const content = $("#drawerContent");
+  clearTimeout(drawerTransition);
+  if (tab === state.drawer) {
+    window.gitdeskMotion.finishContentChange(content);
+    return;
+  }
+  const replace = () => {
+    state.drawer = tab;
+    renderDrawer();
+    content.scrollTop = 0;
+    window.gitdeskMotion.finishContentChange(content, true);
+  };
+  if (window.gitdeskMotion.reduced) {
+    replace();
+    return;
+  }
+  window.gitdeskMotion.beginContentChange(content);
+  drawerTransition = setTimeout(replace, 85);
 }
 
 function renderDrawer() {
@@ -2291,7 +3196,7 @@ function renderDrawer() {
   if (state.drawer === "branches")
     content.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="primary-button" data-command="new-branch">New branch</button></div>${repo.branches.map((b) => `<div class="tool-card">${icon("git-branch", "selector-icon")}<div class="tool-card-main"><strong>${html(b.name)} ${b.current ? `<span class="checkmark">${icon("check")}</span>` : ""}</strong><small>${html(b.upstream || shortOID(b.oid))}${b.ahead ? ` · ↑${b.ahead}` : ""}${b.behind ? ` · ↓${b.behind}` : ""}</small></div><div class="tool-card-actions">${!b.current && !b.remote ? `<button class="secondary-button" data-switch-branch="${html(b.name)}">Switch</button>` : ""}${b.remote ? `<button class="secondary-button" data-command="new-branch" data-start="${html(b.name)}">Track</button>` : ""}</div></div>`).join("")}`;
   else if (state.drawer === "stashes")
-    content.innerHTML = `<div class="notice" style="margin-bottom:12px">GitDesk automatically saves changes on the branch you leave and restores them when you return.</div><div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="primary-button" data-command="stash">Stash changes</button></div>${repo.stashes.length ? repo.stashes.map((s) => `<div class="tool-card">${icon("archive", "selector-icon")}<div class="tool-card-main"><strong>${html(s.auto ? `Saved changes for ${s.branch}` : s.subject)}</strong><small>${s.branch ? `${html(s.branch)} · ` : ""}${s.auto ? "Branch-local" : "Manual stash"} · ${html(relativeDate(s.date))}</small></div><div class="tool-card-actions">${s.auto && s.branch !== repo.branch ? "" : `<button class="secondary-button" data-tool-action="stash-apply" data-ref="${html(s.ref)}">Apply</button><button class="secondary-button" data-tool-action="stash-pop" data-ref="${html(s.ref)}">Pop</button>`}<button class="danger-button" data-tool-action="stash-drop" data-ref="${html(s.ref)}">Drop</button></div></div>`).join("") : '<div class="tool-empty">No stashed changes.</div>'}`;
+    content.innerHTML = `<div class="notice" style="margin-bottom:12px">Branch-local stashes stay saved until you explicitly preview and restore or discard them.</div><div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="primary-button" data-command="stash">Stash changes</button></div>${repo.stashes.length ? repo.stashes.map((s) => `<div class="tool-card">${icon("archive", "selector-icon")}<div class="tool-card-main"><strong>${html(s.auto ? `Saved changes for ${s.branch}` : s.subject)}</strong><small>${s.branch ? `${html(s.branch)} · ` : ""}${s.auto ? "Branch-local" : "Manual stash"} · ${html(relativeDate(s.date))}</small></div><div class="tool-card-actions">${s.auto ? (s.branch === repo.branch ? `<button class="secondary-button" data-view-branch-stash data-ref="${html(s.ref)}">Preview</button>` : "") : `<button class="primary-button" data-view-manual-stash data-ref="${html(s.ref)}">View & restore</button><button class="danger-button" data-tool-action="stash-drop" data-ref="${html(s.ref)}">Drop</button>`}</div></div>`).join("") : '<div class="tool-empty">No stashed changes.</div>'}`;
   else if (state.drawer === "tags")
     content.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="primary-button" data-command="new-tag">New tag</button></div>${repo.tags.length ? repo.tags.map((t) => `<div class="tool-card"><span class="badge added">T</span><div class="tool-card-main"><strong>${html(t.name)}</strong><small>${html(t.subject || shortOID(t.oid))} · ${html(relativeDate(t.date))}</small></div><div class="tool-card-actions"><button class="secondary-button" data-tool-action="tag-push" data-ref="${html(t.name)}">Push</button><button class="danger-button" data-tool-action="tag-delete" data-ref="${html(t.name)}">Delete</button></div></div>`).join("") : '<div class="tool-empty">No tags.</div>'}`;
   else if (state.drawer === "worktrees")
@@ -2390,7 +3295,7 @@ const commands = {
   "open-repository": () => dialogs.openRepository(),
   "clone-repository": () => dialogs.cloneRepository(),
   "create-repository": () => dialogs.createRepository(),
-  "new-branch": () => dialogs.newBranch(),
+  "new-branch": (event) => dialogs.newBranch(event?.currentTarget?.dataset.start || undefined),
   "rename-branch": () => dialogs.renameBranch(),
   "delete-branch": () => dialogs.deleteBranch(),
   merge: () => dialogs.merge(),
@@ -2401,7 +3306,7 @@ const commands = {
     showModal({
       eyebrow: "GITDESK",
       title: `GitDesk ${state.app?.version || ""}`,
-      body: `<div class="notice">An original visual Git client for Ubuntu, built with Go and the system WebKitGTK engine.</div><div class="list-box" style="margin-top:12px"><div class="list-box-row"><span>Platform</span><code style="margin-left:auto">${html(state.app?.platform || "")}</code></div><div class="list-box-row"><span>Git</span><code style="margin-left:auto">${html(state.app?.gitVersion || "")}</code></div></div>`,
+      body: `<div class="notice">A visual Git client built with Go and WebKitGTK.</div><div class="list-box" style="margin-top:12px"><div class="list-box-row"><span>Platform</span><code style="margin-left:auto">${html(state.app?.platform || "")}</code></div><div class="list-box-row"><span>Git</span><code style="margin-left:auto">${html(state.app?.gitVersion || "")}</code></div><div class="list-box-row"><span>Lucide icons 1.65.0</span><a href="/assets/lucide-license.txt" target="_blank" rel="noopener" style="margin-left:auto">ISC / MIT license</a></div></div>`,
       submit: "Close",
       onSubmit: () => true,
     }),
@@ -2422,7 +3327,7 @@ const commands = {
       applyTheme();
       const target =
         document.getElementById(state.currentDiffTarget) || $("#diffView");
-      if (state.currentDiff) renderDiff(state.currentDiff, target);
+      if (state.currentDiff) renderDiff(state.currentDiff, target, target?.dataset.diffNotice);
     } catch (error) {
       toast("Could not change line wrapping", error.message, "error");
     }
@@ -2483,24 +3388,21 @@ const commands = {
     if (!path) return;
     await perform("conflict-mark-resolved", { path }, "Conflict marked resolved");
   },
-  "commit-options": () => $("#commitOptions").classList.toggle("hidden"),
+  "commit-options": () => window.gitdeskMotion.setVisible($("#commitOptions"), $("#commitOptions").getAttribute("aria-hidden") === "true" || $("#commitOptions").classList.contains("hidden"), true),
   "toggle-diff-stage": () => {
     if (state.selectedFile) {
-      state.selectedFile.staged = !state.selectedFile.staged;
+      const file = state.selectedFile;
+      const views = ["all", ...(isIndexChanged(file) ? ["staged"] : []), ...(isWorktreeChanged(file) ? ["working"] : [])];
+      file.view = views[(views.indexOf(file.view || "all") + 1) % views.length];
       loadDiff(state.selectedFile);
     }
   },
   "select-all-lines": () => selectAllDiffLines(),
   "clear-selected-lines": () => clearSelectedDiffLines(),
   "apply-selected-lines": async () => {
-    const patch = selectedLinesPatch();
-    if (!patch) return toast("Select changed lines", "Click or drag across changed line numbers first.", "error");
-    const unstage = !!state.selectedFile?.staged;
-    await perform(
-      "apply-patch",
-      { patch, mode: unstage ? "unstage" : "staged" },
-      unstage ? "Selected lines unstaged" : "Selected lines staged",
-    );
+    if (!state.selectedDiffLines.size)
+      return toast("Select changed lines", "Click or drag across changed line numbers first.", "error");
+    await applyLineSelectionImmediately();
   },
   "diff-settings": () => dialogs.settings(),
   "refresh-history": () => {
@@ -2520,7 +3422,8 @@ const commands = {
     const r = state.app.repository;
     if (!r.remotes.length)
       return toast("Add a remote first", "Use Operations → Remotes.", "error");
-    if (!r.upstream || r.upstreamGone)
+    const action = syncActionForRepository(r);
+    if (action === "publish-branch")
       return perform(
         "branch-publish",
         {
@@ -2532,13 +3435,14 @@ const commands = {
         "Branch published",
         { refreshHistory: true },
       );
-    if (r.behind)
+    if (action === "diverged") return showDivergedBranchRecovery(r);
+    if (action === "pull")
       return perform(
         "pull",
         { mode: state.app.preferences.defaultPullRebase ? "rebase" : "" },
         "Pull completed",
       );
-    if (r.ahead)
+    if (action === "push")
       return perform("push", {}, "Push completed", { refreshHistory: true });
     return perform("fetch", {}, "Fetch completed");
   },
@@ -2575,7 +3479,7 @@ const commands = {
   compare: () => {
     const repository = state.app.repository;
     const locals = repository.branches.filter((branch) => !branch.remote);
-    const defaultBranch = repository.defaultBranch?.split("/").pop() || locals.find((branch) => !branch.current)?.name || repository.branch;
+    const defaultBranch = repository.defaultBranch || locals.find((branch) => !branch.current)?.name || repository.branch;
     const options = (selected) => locals
       .map((branch) => `<option value="${html(branch.name)}" ${branch.name === selected ? "selected" : ""}>${html(branch.name)}${branch.current ? " · current" : ""}</option>`)
       .join("");
@@ -2712,17 +3616,8 @@ const commands = {
       body: `<form class="form-grid">${field("remote", "Remote", state.app.repository.remotes[0]?.name || "origin")}${field("ref", "Branch", state.app.repository.branch)}<label><input type="checkbox" name="force" value="true"> Force with lease (safer force push)</label></form>`,
       submit: "Push",
       onSubmit: (v) => {
-        if (
-          v.force === "true" &&
-          state.app.preferences.confirmForcePush &&
-          !confirm("Force-push this branch with lease?")
-        )
-          return false;
-        return perform(
-          "push",
-          { remote: v.remote, ref: v.ref, force: v.force === "true" },
-          "Push completed",
-        );
+        if (v.force === "true") return reviewForcePush(v);
+        return perform("push", { remote: v.remote, ref: v.ref }, "Push completed");
       },
     }),
   "squash-commits": () =>
@@ -2749,6 +3644,28 @@ const commands = {
     }),
 };
 
+async function applyLineSelectionImmediately(wholeHunks = false) {
+  if (!state.selectedFile || state.currentDiffTarget !== "diffView") {
+    toast("Select a changed file", "Open its current diff before changing the staged lines.", "error");
+    return false;
+  }
+  const review = state.selectedFile?.view === "all" && state.workingReview
+    ? reviewSelection(wholeHunks) : null;
+  const patch = review?.patch ?? selectedLinesPatch();
+  if (!patch) return false;
+  const unstage = review ? review.unstage : !!state.selectedFile?.staged;
+  return perform(
+    "apply-patch",
+    {
+      patch,
+      mode: unstage ? "unstage" : "staged",
+      ...(review ? { options: { reviewFingerprint: state.workingReview.fingerprint } } : {}),
+    },
+    unstage ? "Line unstaged" : "Line staged",
+    { notify: false },
+  );
+}
+
 async function setDiffMode(mode) {
   if (!state.app || !["unified", "split"].includes(mode)) return;
   if (state.app.preferences.diffMode === mode) return;
@@ -2759,7 +3676,7 @@ async function setDiffMode(mode) {
     applyTheme();
     const target =
       document.getElementById(state.currentDiffTarget) || $("#diffView");
-    renderDiff(state.currentDiff, target);
+    renderDiff(state.currentDiff, target, target?.dataset.diffNotice);
   } catch (error) {
     toast("Could not change diff layout", error.message, "error");
   }
@@ -2847,15 +3764,24 @@ document.addEventListener("click", async (event) => {
   if (lineSelect) {
     event.preventDefault();
     event.stopPropagation();
+    if (state.busy) return;
     const index = Number(lineSelect.dataset.diffSelect);
-    setDiffLineSelection(index, !state.selectedDiffLines.has(index));
+    state.selectedDiffLines.clear();
+    setDiffLineSelection(index, true, false);
+    syncDiffSelectionUI();
+    await applyLineSelectionImmediately();
     return;
   }
   const hunkSelect = event.target.closest("[data-diff-hunk]");
   if (hunkSelect) {
     event.preventDefault();
     event.stopPropagation();
-    setHunkSelection(Number(hunkSelect.dataset.diffHunk));
+    if (state.busy) return;
+    state.selectedDiffLines.clear();
+    const hunkIndex = Number(hunkSelect.dataset.diffHunk);
+    for (const line of selectableLinesForHunk(hunkIndex)) state.selectedDiffLines.add(line.index);
+    syncDiffSelectionUI();
+    await applyLineSelectionImmediately(true);
     return;
   }
   const fileStageToggle = event.target.closest(".file-stage-toggle");
@@ -2867,6 +3793,7 @@ document.addEventListener("click", async (event) => {
     if (!file) return;
     const stageState = fileStageState(file);
     const action = stageState === "full" ? "unstage" : "stage";
+    fileRowMarkup.delete(fileStageToggle.closest(".file-row"));
     syncStageToggle(fileStageToggle, stageState, {
       path,
       pending: true,
@@ -3039,11 +3966,60 @@ document.addEventListener("click", async (event) => {
   const branch = event.target.closest("[data-switch-branch]");
   if (branch) {
     closePopover();
-    await perform(
-      "branch-switch",
-      { ref: branch.dataset.switchBranch },
-      "Branch switched",
+    const target = branch.dataset.switchBranch;
+    if (state.app?.repository?.hasChanges) showBranchSwitchChoice(target);
+    else await perform("branch-switch", { ref: target }, "Branch switched");
+    return;
+  }
+  const branchStash = event.target.closest("#viewBranchStashButton,[data-view-branch-stash]");
+  if (branchStash) {
+    await showBranchStashPreview(branchStash.dataset.ref);
+    return;
+  }
+  const manualStash = event.target.closest("[data-view-manual-stash]");
+  if (manualStash) {
+    await showBranchStashPreview(manualStash.dataset.ref);
+    return;
+  }
+  const branchStashFile = event.target.closest("[data-branch-stash-file]");
+  if (branchStashFile) {
+    await showBranchStashFile(branchStashFile.dataset.ref, branchStashFile.dataset.branchStashFile);
+    return;
+  }
+  const branchStashAction = event.target.closest("[data-branch-stash-action]");
+  if (branchStashAction) {
+    const ref = branchStashAction.dataset.ref;
+    const action = branchStashAction.dataset.branchStashAction;
+    if (action === "discard" && !confirm("Permanently discard these saved changes?")) return;
+    const ok = await perform(
+      action === "restore" ? "branch-stash-restore" : "branch-stash-discard",
+      { ref },
+      action === "restore" ? "Saved changes restored" : "Saved changes discarded",
     );
+    if (ok) {
+      state.selectedBranchStash = null;
+      state.selectedBranchStashFile = null;
+      clearWorkingTreeContent();
+      if (state.app?.repository?.files?.length) renderFiles(state.app.repository.files, false);
+    }
+    return;
+  }
+  const manualStashAction = event.target.closest("[data-manual-stash-action]");
+  if (manualStashAction) {
+    const ref = manualStashAction.dataset.ref;
+    const action = manualStashAction.dataset.manualStashAction;
+    if (action === "discard" && !confirm("Permanently discard this stash?")) return;
+    const ok = await perform(
+      action === "restore" ? "stash-restore" : "stash-drop",
+      { ref },
+      action === "restore" ? "Stashed changes restored" : "Stash discarded",
+    );
+    if (ok) {
+      state.selectedBranchStash = null;
+      state.selectedBranchStashFile = null;
+      clearWorkingTreeContent();
+      if (state.app?.repository?.files?.length) renderFiles(state.app.repository.files, false);
+    }
     return;
   }
   const bulk = event.target.closest("[data-bulk-action]");
@@ -3062,8 +4038,15 @@ document.addEventListener("click", async (event) => {
     closePopover();
     if (lineAction.dataset.lineAction === "apply") commands["apply-selected-lines"]();
     else if (confirm("Discard the selected lines from the working tree?")) {
+      if (state.currentParsedDiff?.lines.some((line) => state.selectedDiffLines.has(line.index) && lineIsStaged(line))) {
+        toast("Unstage these lines first", "Staged lines cannot be discarded through the working-tree line action.", "error");
+        return;
+      }
       const patch = selectedLinesPatch();
-      if (patch) await perform("apply-patch", { patch, mode: "reverse" }, "Selected lines discarded");
+      if (patch) await perform("apply-patch", {
+        patch, mode: "reverse",
+        ...(state.workingReview ? { options: { reviewFingerprint: state.workingReview.fingerprint } } : {}),
+      }, "Selected lines discarded");
     }
     return;
   }
@@ -3146,8 +4129,7 @@ document.addEventListener("click", async (event) => {
   }
   const drawerTab = event.target.closest("[data-drawer-tab]");
   if (drawerTab) {
-    state.drawer = drawerTab.dataset.drawerTab;
-    renderDrawer();
+    switchDrawerTab(drawerTab.dataset.drawerTab);
     return;
   }
   const picker = event.target.closest("[data-pick]");
@@ -3188,7 +4170,7 @@ document.addEventListener("contextmenu", (event) => {
     state.selectedCommits = [commit.oid];
     state.historyAnchor = commit.oid;
     state.selectedRange = null;
-    renderHistory();
+    syncHistorySelection();
     commitContextMenu(commit, event.clientX, event.clientY);
     return;
   }
@@ -3264,10 +4246,15 @@ document.addEventListener("input", (event) => {
 
 $$("[data-tab]").forEach((tab) =>
   tab.addEventListener("click", () => {
+    cancelContentRequest();
     state.tab = tab.dataset.tab;
-    $$("[data-tab]").forEach((t) => t.classList.toggle("active", t === tab));
-    $("#changesPanel").classList.toggle("hidden", state.tab !== "changes");
-    $("#historyPanel").classList.toggle("hidden", state.tab !== "history");
+    $$("[data-tab]").forEach((item) => {
+      const selected = item === tab;
+      item.classList.toggle("active", selected);
+      item.setAttribute("aria-selected", String(selected));
+    });
+    window.gitdeskMotion.setVisible($("#changesPanel"), state.tab === "changes");
+    window.gitdeskMotion.setVisible($("#historyPanel"), state.tab === "history");
     if (state.tab === "history") {
       $("#stageModeButton").classList.add("hidden");
       $("#conflictToolbar").classList.add("hidden");
@@ -3275,14 +4262,14 @@ $$("[data-tab]").forEach((tab) =>
       $("#revealFileButton").classList.add("hidden");
       $("#partialStageButton").classList.add("hidden");
   $("#lineStageBar")?.classList.add("hidden");
-      $("#diffView").classList.add("hidden");
-      if (!state.history.length) loadHistory(true);
-      else if (state.selectedCommits.length > 1)
+      if (!state.history.length) {
+        beginContentRequest("", $("#diffView:not(.hidden)"));
+        loadHistory(true);
+      } else if (state.selectedCommits.length > 1)
         showCommitRange(state.selectedCommits);
       else if (state.selectedCommit) showCommit(state.selectedCommit);
       else showCommit(state.history[0].oid);
     } else {
-      $("#commitDetail").classList.add("hidden");
       if (state.selectedFile) loadDiff(state.selectedFile, true);
       else {
         $("#stageModeButton").classList.add("hidden");
@@ -3292,8 +4279,7 @@ $$("[data-tab]").forEach((tab) =>
         $("#partialStageButton").classList.add("hidden");
   $("#lineStageBar")?.classList.add("hidden");
         $("#toggleCommitPaneButton").classList.add("hidden");
-        $("#diffView").classList.add("hidden");
-        $("#emptyContent").classList.remove("hidden");
+        clearWorkingTreeContent();
         $("#contentTitle").textContent = "Select a file";
         $("#contentSubtitle").textContent = "";
         $("#diffStats").innerHTML = "";

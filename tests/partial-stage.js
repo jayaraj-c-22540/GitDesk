@@ -29,7 +29,7 @@ vm.runInContext(
   context,
 );
 vm.runInContext(
-  sourceBlock("function selectedLinesPatch", "function syncDiffSelectionUI"),
+  sourceBlock("function patchForLines", "function syncDiffSelectionUI"),
   context,
 );
 

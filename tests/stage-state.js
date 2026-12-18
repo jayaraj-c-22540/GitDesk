@@ -56,14 +56,23 @@ context.state.app.repository.files = [none, full, partial];
 context.state.fileScope = "staged";
 assert.deepStrictEqual(
   Array.from(context.visibleChangedFilesForTest()).map((file) => file.path),
-  ["staged.txt", "partially staged.txt"],
+  ["partially staged.txt", "staged.txt"],
   "partially staged files must remain visible in the Staged scope",
 );
 context.state.fileScope = "unstaged";
 assert.deepStrictEqual(
   Array.from(context.visibleChangedFilesForTest()).map((file) => file.path),
-  ["working.txt", "partially staged.txt"],
+  ["partially staged.txt", "working.txt"],
   "partially staged files must also remain visible in the Working scope",
 );
+
+context.state.fileScope = "all";
+const paths = () => Array.from(context.visibleChangedFilesForTest(), (file) => file.path);
+// Porcelain lists untracked records after tracked ones. Staging a new path moves it.
+const newFile = { path: "aaa.txt", index: "?", worktree: "?", kind: "untracked" };
+context.state.app.repository.files = [none, newFile];
+assert.deepStrictEqual(paths(), ["aaa.txt", "working.txt"]);
+context.state.app.repository.files = [{ ...newFile, index: "A", worktree: ".", kind: "added" }, none];
+assert.deepStrictEqual(paths(), ["aaa.txt", "working.txt"]);
 
 console.log("Three-state staging model regression passed.");

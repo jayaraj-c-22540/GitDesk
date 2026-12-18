@@ -1,11 +1,11 @@
 # Build and run notes
 
-This bundle contains the complete enhanced GitDesk 0.5.1 source and a prebuilt,
-statically linked **Linux amd64 headless preview**.
+This bundle contains the complete enhanced GitDesk 0.5.2 source.
 
 ## Preview immediately
 
 ```bash
+make headless
 ./run-headless.sh
 ```
 
@@ -41,3 +41,7 @@ make test-ui
 Install and authenticate GitHub CLI (`gh auth login`) to enable account
 repositories, pull requests, checks, checkout, failed-check re-runs, and issue
 creation. Core Git workflows do not require GitHub CLI.
+
+## Motion pass validation
+
+The project-wide animation/transition pass was validated with `make test-headless`, including Go tests, Go vet, shell/Python syntax checks, partial-stage regression tests, and the three-state staging regression test, rewritten-history force-push regression, and diverged-sync routing regression. JavaScript syntax was also checked with `node --check internal/app/web/app.js`.

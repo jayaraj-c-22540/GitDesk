@@ -183,6 +183,116 @@ func TestConflictSideSelectionAndResolution(t *testing.T) {
 	}
 }
 
+func TestForceWithLeasePushesRewrittenPublishedHistory(t *testing.T) {
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	bootstrap := gitx.Runner{Dir: dir}
+	if _, err := bootstrap.Run("init", "--bare", remote); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g := gitx.Runner{Dir: repo}
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "Original Author"},
+		{"config", "user.email", "original@example.com"},
+		{"remote", "add", "origin", remote},
+	} {
+		if _, err := g.Run(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write := func(name, contents string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("base.txt", "base\n")
+	if _, err := g.Run("add", "base.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("commit", "-m", "base"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("push", "-u", "origin", "main"); err != nil {
+		t.Fatal(err)
+	}
+	base, err := g.Run("rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base = strings.TrimSpace(base)
+
+	write("one.txt", "one\n")
+	if _, err := g.Run("add", "one.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("commit", "-m", "first published commit"); err != nil {
+		t.Fatal(err)
+	}
+	write("two.txt", "two\n")
+	if _, err := g.Run("add", "two.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("commit", "-m", "second published commit"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("push"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate editing already-pushed commits: replace their author/title/history,
+	// then add one more local commit. The branch is now both ahead and behind.
+	if _, err := g.Run("reset", "--soft", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("commit", "--author", "Edited Author <edited@example.com>", "-m", "rewritten published commits"); err != nil {
+		t.Fatal(err)
+	}
+	write("three.txt", "three\n")
+	if _, err := g.Run("add", "three.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("commit", "-m", "extra local commit"); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err := g.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Ahead == 0 || state.Behind == 0 {
+		t.Fatalf("expected divergent history after rewrite, got ahead=%d behind=%d", state.Ahead, state.Behind)
+	}
+
+	a := &App{}
+	if _, err := a.perform(g, actionRequest{Name: "push"}); err == nil {
+		t.Fatal("normal push unexpectedly accepted rewritten published history")
+	}
+	if _, err := a.perform(g, actionRequest{Name: "push", Force: true}); err != nil {
+		t.Fatalf("force-with-lease push failed: %v", err)
+	}
+
+	localHead, err := g.Run("rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteRunner := gitx.Runner{Dir: remote}
+	remoteHead, err := remoteRunner.Run("rev-parse", "refs/heads/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(localHead) != strings.TrimSpace(remoteHead) {
+		t.Fatalf("remote was not replaced with rewritten local history: local=%s remote=%s", localHead, remoteHead)
+	}
+}
+
 func TestWriteGitErrorClassifiesIndexLock(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	writeGitError(recorder, &gitx.Error{
@@ -198,6 +308,42 @@ func TestWriteGitErrorClassifiesIndexLock(t *testing.T) {
 	}
 	if response.OK || response.Code != "GIT_INDEX_LOCK" {
 		t.Fatalf("unexpected response: %+v", response)
+	}
+}
+
+func TestWriteGitErrorClassifiesNonFastForwardPush(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	writeGitError(recorder, &gitx.Error{
+		Args:   []string{"push", "origin", "main"},
+		Code:   1,
+		Stderr: "To example.invalid/repo.git\n ! [rejected] main -> main (non-fast-forward)\nerror: failed to push some refs",
+	})
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("unexpected HTTP status: %d", recorder.Code)
+	}
+	var response envelope
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.OK || response.Code != "GIT_PUSH_REJECTED_NON_FAST_FORWARD" {
+		t.Fatalf("unexpected response: %+v", response)
+	}
+}
+
+func TestWriteGitErrorDoesNotOfferForcePushForOtherPushFailures(t *testing.T) {
+	for _, stderr := range []string{
+		"fatal: Authentication failed for 'https://example.invalid/repo.git/'",
+		"remote: error: protected branch hook declined\n ! [remote rejected] main -> main (protected branch hook declined)",
+	} {
+		recorder := httptest.NewRecorder()
+		writeGitError(recorder, &gitx.Error{Args: []string{"push"}, Code: 1, Stderr: stderr})
+		var response envelope
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code == "GIT_PUSH_REJECTED_NON_FAST_FORWARD" {
+			t.Fatalf("unexpected force-push recovery classification for %q", stderr)
+		}
 	}
 }
 
@@ -506,5 +652,144 @@ func TestCompareDiffEndpointSupportsContextAndPathSpaces(t *testing.T) {
 	diff, _ := data["diff"].(string)
 	if !strings.Contains(diff, "three changed") || strings.Contains(diff, "one") {
 		t.Fatalf("unexpected zero-context response:\n%s", diff)
+	}
+}
+
+func TestBranchStashReviewListsAndPreviewsTrackedAndUntrackedFiles(t *testing.T) {
+	dir := t.TempDir()
+	g := gitx.Runner{Dir: dir}
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.com"},
+	} {
+		if _, err := g.Run(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("add", "tracked.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("commit", "-m", "base"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("switch", "-c", "feature"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("switch", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("base\nchanged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new file.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.SwitchBranch("feature", false, "leave"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.SwitchBranch("main", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	stashes, err := g.Stashes()
+	if err != nil || len(stashes) != 1 {
+		t.Fatalf("expected one managed stash: %+v, %v", stashes, err)
+	}
+	a := &App{repo: dir, logger: log.New(io.Discard, "", 0)}
+	filesOut, err := a.perform(g, actionRequest{Name: "branch-stash-files", Ref: stashes[0].Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(filesOut, "tracked.txt") || !strings.Contains(filesOut, "new file.txt") {
+		t.Fatalf("stash file list missing entries: %q", filesOut)
+	}
+	trackedDiff, err := a.perform(g, actionRequest{Name: "branch-stash-file-preview", Ref: stashes[0].Ref, Path: "tracked.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(trackedDiff, "+changed") {
+		t.Fatalf("tracked stash preview missing change: %q", trackedDiff)
+	}
+	untrackedDiff, err := a.perform(g, actionRequest{Name: "branch-stash-file-preview", Ref: stashes[0].Ref, Path: "new file.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(untrackedDiff, "new file mode") || !strings.Contains(untrackedDiff, "+new") {
+		t.Fatalf("untracked stash preview missing file: %q", untrackedDiff)
+	}
+}
+
+func TestManualStashCanBePreviewedAndRestoredWithIndexState(t *testing.T) {
+	dir := t.TempDir()
+	g := gitx.Runner{Dir: dir}
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.com"},
+	} {
+		if _, err := g.Run(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tracked := filepath.Join(dir, "tracked.txt")
+	if err := os.WriteFile(tracked, []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("add", "tracked.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("commit", "-m", "base"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tracked, []byte("base\nstaged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("add", "tracked.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tracked, []byte("base\nstaged\nworking\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new file.txt"), []byte("untracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("stash", "push", "--include-untracked", "-m", "manual review test"); err != nil {
+		t.Fatal(err)
+	}
+	stashes, err := g.Stashes()
+	if err != nil || len(stashes) != 1 || stashes[0].Auto {
+		t.Fatalf("expected one manual stash: %+v, %v", stashes, err)
+	}
+	a := &App{repo: dir, logger: log.New(io.Discard, "", 0)}
+	filesOut, err := a.perform(g, actionRequest{Name: "stash-files", Ref: stashes[0].Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(filesOut, "tracked.txt") || !strings.Contains(filesOut, "new file.txt") {
+		t.Fatalf("manual stash file list missing entries: %q", filesOut)
+	}
+	preview, err := a.perform(g, actionRequest{Name: "stash-file-preview", Ref: stashes[0].Ref, Path: "tracked.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(preview, "+staged") || !strings.Contains(preview, "+working") {
+		t.Fatalf("manual stash preview missing changes: %q", preview)
+	}
+	if _, err := a.perform(g, actionRequest{Name: "stash-restore", Ref: stashes[0].Ref}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := g.Run("status", "--porcelain=v1", "--untracked-files=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(status, "MM tracked.txt") || !strings.Contains(status, "?? \"new file.txt\"") {
+		t.Fatalf("manual stash restore did not preserve staged, working, and untracked state: %q", status)
+	}
+	stashes, err = g.Stashes()
+	if err != nil || len(stashes) != 0 {
+		t.Fatalf("restored manual stash should be popped: %+v, %v", stashes, err)
 	}
 }

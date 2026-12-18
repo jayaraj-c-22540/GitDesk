@@ -1033,7 +1033,6 @@ input[type="checkbox"] {
 .split-cell[data-diff-line] .split-no {
   transition: background 80ms ease;
 }
-.diff-line.line-selected .line-no,
 .split-cell.line-selected .split-no {
   color: #fff;
   background: var(--accent);
@@ -2465,7 +2464,7 @@ select {
 }
 
 .sidebar {
-  grid-template-rows: 44px minmax(0, 1fr);
+  grid-template-rows: 48px minmax(0, 1fr);
   background: var(--panel);
   border-right: 1px solid var(--line);
 }
@@ -4535,9 +4534,23 @@ input[type="checkbox"]:disabled {
   border-radius: 4px;
 }
 
-.line-select-button .icon {
-  width: 15px;
-  height: 15px;
+.line-select-button::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  grid-area: 1 / 1;
+}
+
+.line-select-button.selected::after {
+  content: "";
+  width: 7px;
+  height: 4px;
+  border-left: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-1px) rotate(-45deg);
+  grid-area: 1 / 1;
 }
 
 .line-select-button:hover,
@@ -4555,13 +4568,9 @@ input[type="checkbox"]:disabled {
   height: 100%;
 }
 
-.diff-line.line-selected {
-  box-shadow: inset 3px 0 var(--accent);
-}
-
-.diff-line.line-selected .line-code {
-  outline: 1px solid rgba(47, 129, 247, 0.32);
-  outline-offset: -1px;
+.line-code.line-selected,
+.split-code.line-selected {
+  box-shadow: inset 2px 0 var(--accent);
 }
 
 .diff-line.hunk .line-code {
@@ -4648,11 +4657,6 @@ input[type="checkbox"]:disabled {
 .split-no.del,
 .split-code.del {
   background: var(--red-soft);
-}
-
-.split-code.line-selected,
-.split-no.line-selected {
-  box-shadow: inset 3px 0 rgba(47, 129, 247, 0.85);
 }
 
 .split-diff.diff-selectable .split-meta {
@@ -4891,4 +4895,462 @@ input[type="checkbox"]:disabled {
   .stage-toggle.pending .spin {
     animation-duration: 1.2s;
   }
+}
+
+.branch-stash-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 6px 6px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  font-size: 11px;
+}
+.branch-stash-banner > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.branch-stash-banner strong {
+  color: var(--text);
+}
+.branch-stash-banner small {
+  color: var(--muted);
+}
+
+.branch-switch-copy {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.stash-summary .commit-body {
+  margin-bottom: 10px;
+}
+
+.stash-action-row .primary-button {
+  color: white;
+  background: var(--accent-strong);
+  border-color: #4c90fa;
+}
+
+.stash-action-row .danger-button {
+  color: #ff9ba3;
+  background: rgba(207, 60, 74, 0.13);
+  border-color: rgba(239, 106, 116, 0.36);
+}
+
+/* GitDesk motion system: consistent transitions without slowing down Git work. */
+:root {
+  --motion-fast: 110ms;
+  --motion-normal: 180ms;
+  --motion-slow: 240ms;
+  --motion-ease: cubic-bezier(.2, .8, .2, 1);
+  --motion-exit: cubic-bezier(.4, 0, 1, 1);
+}
+
+/* Interactive controls */
+button, .selector, .tab, .drawer-tab, .file-row, .history-item, .commit-file,
+.tool-card, .recent-item, .compare-strip, .list-box-row, .notice,
+.branch-stash-banner, .history-ref, .badge, .check-summary, .account-pill {
+  transition:
+    color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-normal) var(--motion-ease),
+    opacity var(--motion-normal) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
+
+button:not(:disabled):active,
+.selector:not(:disabled):active,
+.file-row:active,
+.history-item:active,
+.commit-file:active {
+  transform: scale(.985);
+}
+
+input, textarea, select {
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease);
+}
+
+.tab::after, .drawer-tab {
+  transition:
+    color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-normal) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease),
+    transform var(--motion-normal) var(--motion-ease),
+    opacity var(--motion-normal) var(--motion-ease);
+}
+
+/* Main workspace changes should feel like navigation, not a hard redraw. */
+.tab-panel.motion-panel-in,
+#commitDetail.motion-panel-in,
+#diffView.motion-panel-in,
+#commitDiffView.motion-panel-in,
+.drawer-content.motion-panel-in {
+  animation: gitdesk-panel-in var(--motion-normal) var(--motion-ease) both;
+}
+
+.motion-list-in > .file-row,
+.motion-list-in > .history-item,
+.motion-list-in > .history-day,
+.motion-list-in > .tool-card,
+.motion-list-in > .commit-file {
+  animation: gitdesk-row-in var(--motion-normal) var(--motion-ease) both;
+}
+.motion-list-in > :nth-child(2) { animation-delay: 12ms; }
+.motion-list-in > :nth-child(3) { animation-delay: 20ms; }
+.motion-list-in > :nth-child(4) { animation-delay: 28ms; }
+.motion-list-in > :nth-child(n+5) { animation-delay: 34ms; }
+
+/* Modal */
+.modal-layer {
+  opacity: 1;
+  transition: opacity var(--motion-normal) var(--motion-ease), backdrop-filter var(--motion-normal) var(--motion-ease);
+}
+.modal-layer:not(.hidden):not(.motion-closing) {
+  animation: gitdesk-backdrop-in var(--motion-normal) var(--motion-ease) both;
+}
+.modal-layer:not(.hidden):not(.motion-closing) .modal {
+  animation: gitdesk-modal-in var(--motion-slow) var(--motion-ease) both;
+}
+.modal-layer.motion-closing {
+  opacity: 0;
+  pointer-events: none;
+}
+.modal-layer.motion-closing .modal {
+  animation: gitdesk-modal-out 135ms var(--motion-exit) both;
+}
+
+/* Repository tools drawer */
+.drawer-backdrop {
+  transition: opacity var(--motion-normal) var(--motion-ease);
+}
+.drawer-layer:not(.hidden):not(.motion-closing) .drawer-backdrop {
+  animation: gitdesk-backdrop-in var(--motion-normal) var(--motion-ease) both;
+}
+.drawer-layer:not(.hidden):not(.motion-closing) .drawer {
+  animation: gitdesk-drawer-in var(--motion-slow) var(--motion-ease) both;
+}
+.drawer-layer.motion-closing { pointer-events: none; }
+.drawer-layer.motion-closing .drawer-backdrop { opacity: 0; }
+.drawer-layer.motion-closing .drawer {
+  animation: gitdesk-drawer-out 150ms var(--motion-exit) both;
+}
+
+/* Menus */
+.popover:not(.hidden):not(.motion-closing) {
+  transform-origin: top left;
+  animation: gitdesk-popover-in 140ms var(--motion-ease) both;
+}
+.popover.motion-closing {
+  pointer-events: none;
+  animation: gitdesk-popover-out 95ms var(--motion-exit) both;
+}
+.popover-item { transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease); }
+.popover-item:hover:not(:disabled) { transform: translateX(2px); }
+
+/* Toast lifecycle */
+.toast {
+  animation: gitdesk-toast-in var(--motion-slow) var(--motion-ease) both;
+  transition: opacity 150ms var(--motion-exit), transform 150ms var(--motion-exit), max-height 180ms var(--motion-ease), margin 180ms var(--motion-ease), padding 180ms var(--motion-ease);
+  max-height: 160px;
+}
+.toast.motion-closing {
+  opacity: 0;
+  transform: translateX(18px) scale(.98);
+  max-height: 0;
+  margin: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+/* Loading / visibility state smoothing */
+.is-busy .sync-button,
+.busy { transition: opacity var(--motion-fast) var(--motion-ease), filter var(--motion-fast) var(--motion-ease); }
+.branch-stash-banner:not(.hidden), .operation-banner:not(.hidden), .sync-summary:not(.hidden) {
+  animation: gitdesk-strip-in var(--motion-normal) var(--motion-ease) both;
+}
+.stage-toggle-box, .status-dot, .status-indicator, .chevron, .icon {
+  transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), opacity var(--motion-fast) var(--motion-ease), transform var(--motion-normal) var(--motion-ease);
+}
+
+@keyframes gitdesk-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes gitdesk-modal-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes gitdesk-modal-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(6px) scale(.99); } }
+@keyframes gitdesk-drawer-in { from { opacity: .6; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes gitdesk-drawer-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(22px); } }
+@keyframes gitdesk-popover-in { from { opacity: 0; transform: translateY(-4px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes gitdesk-popover-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-3px) scale(.99); } }
+@keyframes gitdesk-toast-in { from { opacity: 0; transform: translateX(14px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes gitdesk-panel-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes gitdesk-row-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes gitdesk-strip-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+/* 0.6 visual clarity pass: reduce muddy darkness, prevent control wrapping, and
+   make state changes feel deliberate without slowing Git operations. */
+:root {
+  --chrome: #20242a;
+  --bg: #252a31;
+  --panel: #2b3139;
+  --panel-2: #323943;
+  --panel-3: #3a424d;
+  --panel-inset: #20252b;
+  --line: #46505d;
+  --line-soft: #39424d;
+  --text: #f7f8fa;
+  --muted: #c2c9d2;
+  --subtle: #929daa;
+  --accent-soft: rgba(77, 141, 247, 0.22);
+  --green-soft: rgba(45, 143, 86, 0.31);
+  --red-soft: rgba(176, 48, 62, 0.31);
+}
+
+body {
+  -webkit-font-smoothing: auto;
+  text-rendering: optimizeLegibility;
+  letter-spacing: 0;
+}
+
+button,
+input,
+textarea,
+select,
+.file-path,
+.tool-card-main,
+.selector-label,
+.commit-action-row,
+.line-stage-actions {
+  min-width: 0;
+}
+
+button,
+.tiny-button,
+.primary-button,
+.secondary-button,
+.danger-button,
+.menu-trigger,
+.drawer-tab,
+.tab,
+.overview-chip,
+.check-row,
+label:has(> input[type="checkbox"]) {
+  white-space: nowrap;
+}
+
+label:has(> input[type="checkbox"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  line-height: 1.2;
+}
+
+.form-grid > label:has(> input[type="checkbox"]),
+.field.inline > label:has(> input[type="checkbox"]) {
+  min-height: 28px;
+}
+
+input[type="checkbox"] {
+  flex: 0 0 17px;
+  width: 17px;
+  min-width: 17px;
+  height: 17px;
+  border-color: #8793a2;
+  background: #1f242a;
+}
+
+.file-row,
+.tool-card,
+.recent-item,
+.list-box-row {
+  overflow: hidden;
+}
+
+.file-path strong,
+.file-path small,
+.tool-card-main strong,
+.tool-card-main small,
+.selector-label strong,
+.selector-label small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-row {
+  min-height: 45px;
+}
+
+.file-path strong,
+.tool-card-main strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.file-path small,
+.tool-card-main small,
+.content-subtitle,
+.status-bar {
+  color: var(--muted);
+}
+
+.diff-view,
+.commit-detail,
+.drawer-content,
+.file-list,
+.history-list {
+  scrollbar-color: #66717f transparent;
+}
+
+.diff-line,
+.split-row {
+  transition: none;
+}
+
+.diff-line:hover,
+.split-row:hover {
+  background-color: rgba(255, 255, 255, 0.025);
+}
+
+.line-select-button {
+  width: 27px;
+  height: 25px;
+  border-radius: 6px;
+  transition: none;
+}
+
+.diff-line[data-diff-line] .line-no,
+.split-no[data-diff-line] {
+  transition: none;
+}
+
+.diff-view.wrap-lines .diff-line,
+.diff-view.wrap-lines .split-row {
+  contain: inline-size layout style;
+}
+
+.line-select-button.selected {
+  color: #a7d1ff;
+  background: rgba(77, 141, 247, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(121, 184, 255, 0.28);
+}
+
+.line-stage-bar {
+  min-height: 43px;
+  padding-block: 6px;
+  background:
+    linear-gradient(90deg, rgba(77, 141, 247, 0.14), transparent 58%),
+    var(--panel-inset);
+}
+
+.line-stage-copy strong {
+  font-size: 11.5px;
+}
+
+.line-stage-copy small {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.line-stage-live {
+  display: inline-flex;
+  align-items: center;
+  min-height: 25px;
+  padding: 0 9px;
+  color: #aacbf7;
+  background: rgba(77, 141, 247, 0.1);
+  border: 1px solid rgba(121, 184, 255, 0.22);
+  border-radius: 999px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.content-toolbar,
+.sidebar-toolbar,
+.commit-box,
+.operation-banner,
+.branch-stash-banner {
+  box-shadow: none;
+}
+
+.primary-button:hover:not(:disabled),
+.secondary-button:hover:not(:disabled),
+.danger-button:hover:not(:disabled),
+.tiny-button:hover:not(:disabled),
+.icon-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.file-row.selected,
+.history-item.selected,
+.commit-file.selected,
+.tool-card:hover {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.stash-inspector .commit-file-pane,
+.stash-inspector .commit-diff-pane {
+  min-width: 0;
+}
+
+.stash-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+@media (max-width: 1050px) {
+  .line-stage-live {
+    display: none;
+  }
+  .line-stage-copy small {
+    max-width: 48vw;
+  }
+}
+
+.operation-progress {
+  margin-top: 12px;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.divergence-commits {
+  margin: 12px 0;
+}
+
+.divergence-commits summary {
+  cursor: pointer;
+}
+
+.divergence-commits ol {
+  max-height: 220px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.divergence-commits li {
+  margin-bottom: 6px;
 }
