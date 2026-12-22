@@ -803,6 +803,17 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]string{"output": "", "notice": err.Error()})
 			return
 		}
+		var mergeConflict *gitx.StashMergeConflict
+		if errors.As(err, &mergeConflict) {
+			writeErrorDetails(w, http.StatusConflict, err.Error(), "STASH_MERGE_CONFLICT", mergeConflict.Paths)
+			return
+		}
+		if errors.Is(err, gitx.ErrStashLocalOverlap) ||
+			((req.Name == "stash-restore" || req.Name == "branch-stash-restore") &&
+				strings.Contains(err.Error(), "Your local changes to the following files would be overwritten by merge")) {
+			writeError(w, http.StatusConflict, err.Error(), "STASH_LOCAL_OVERLAP")
+			return
+		}
 		writeGitError(w, err)
 		return
 	}
@@ -843,7 +854,7 @@ func actionUsesIndex(name string) bool {
 	case "resolve-divergence", "stage", "unstage", "discard", "conflict-use-ours", "conflict-use-theirs", "conflict-mark-resolved",
 		"discard-all", "stage-all", "unstage-all", "apply-patch", "pull", "update-from-default",
 		"branch-create", "branch-switch", "checkout-commit", "merge", "rebase", "operation-continue", "operation-abort",
-		"stash-save", "branch-stash-save", "stash-apply", "stash-pop", "stash-restore", "stash-drop", "branch-stash-restore", "branch-stash-discard", "undo-commit", "amend-message", "revert-commit", "cherry-pick",
+		"stash-save", "branch-stash-save", "stash-apply", "stash-pop", "stash-restore", "stash-merge", "branch-stash-merge", "stash-drop", "branch-stash-restore", "branch-stash-discard", "undo-commit", "amend-message", "revert-commit", "cherry-pick",
 		"reset", "squash-last", "reorder-commits", "submodule-update", "lfs-pull":
 		return true
 	default:
@@ -1184,7 +1195,21 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		// Restore the stash exactly, including its index state. This is used by
 		// the manual Stash workflow; branch-switch managed stashes continue to
 		// use the guarded branch-stash-restore path below.
-		return g.Run("stash", "pop", "--index", q.Ref)
+		return g.RestoreStash(q.Ref)
+	case "stash-merge", "branch-stash-merge":
+		if err := stashRefOK(); err != nil {
+			return "", err
+		}
+		oid := q.Options["stashOID"]
+		if oid == "" || q.Options["repository"] != g.Dir {
+			return "", errors.New("select the stash again before merging")
+		}
+		if q.Name == "branch-stash-merge" {
+			if _, err := g.ManagedBranchStash(q.Ref); err != nil {
+				return "", err
+			}
+		}
+		return g.MergeStash(oid)
 	case "stash-files":
 		if e := stashRefOK(); e != nil {
 			return "", e
@@ -1218,7 +1243,7 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
 			return "", err
 		}
-		return g.Run("stash", "pop", "--index", q.Ref)
+		return g.RestoreStash(q.Ref)
 	case "branch-stash-discard":
 		if e := stashRefOK(); e != nil {
 			return "", e

@@ -2713,6 +2713,36 @@ function renderCommitFile(commit, path, data, commitData) {
   renderInspectedDiff($("#commitDiffView"), data.diff, data.notice, [commit, path]);
 }
 
+function showStashMergeDialog(name, values) {
+  const stash = state.selectedBranchStash;
+  const repository = state.app?.repository?.path;
+  if (!stash?.oid || !repository) return;
+  showModal({
+    title: "Couldn’t restore the stash",
+    body: '<p>The stash changes some of the same files you’ve edited locally. Try merging it with your current edits?</p><div class="notice warning hidden" id="stashMergeError" role="alert"></div>',
+    submit: "Merge changes",
+    onSubmit: async () => {
+      if (state.app?.repository?.path !== repository) return false;
+      const merged = await perform(name === "branch-stash-restore" ? "branch-stash-merge" : "stash-merge",
+        { ...values, options: { ...values.options, stashOID: stash.oid, repository } },
+        "Stash merged");
+      if (merged) finishStashAction();
+      return merged;
+    },
+  });
+}
+
+function finishStashAction() {
+  state.selectedBranchStash = null;
+  state.selectedBranchStashFile = null;
+  clearWorkingTreeContent();
+  if (state.branchStashListOpen) {
+    ($(".branch-stash-card") || $("#backFromBranchStashes")).focus();
+  } else if (state.app?.repository?.files?.length) {
+    renderFiles(state.app.repository.files, false);
+  }
+}
+
 async function perform(
   name,
   values = {},
@@ -2748,6 +2778,26 @@ async function perform(
       renderDrawer();
     return true;
   } catch (error) {
+    if (error.code === "STASH_LOCAL_OVERLAP" && state.selectedBranchStash) {
+      showStashMergeDialog(name, values);
+      return false;
+    }
+    const stashMergeError = (name === "stash-merge" || name === "branch-stash-merge") && $("#stashMergeError");
+    if (stashMergeError) {
+      stashMergeError.textContent = error.message;
+      if (error.details?.length) {
+        const files = document.createElement("ul");
+        for (const path of error.details) {
+          const item = document.createElement("li");
+          item.textContent = path;
+          files.append(item);
+        }
+        stashMergeError.append(files);
+      }
+      stashMergeError.classList.remove("hidden");
+      return false;
+    }
+
     if (
       name === "push" &&
       !values.force &&
@@ -4096,16 +4146,7 @@ document.addEventListener("click", async (event) => {
     const ok = await perform(action, {
       ref, options: { stashOID: state.selectedBranchStash?.oid },
     }, restore ? "Saved changes restored" : "Stash discarded");
-    if (ok) {
-      state.selectedBranchStash = null;
-      state.selectedBranchStashFile = null;
-      clearWorkingTreeContent();
-      if (state.branchStashListOpen) {
-        ($(".branch-stash-card") || $("#backFromBranchStashes")).focus();
-      } else if (state.app?.repository?.files?.length) {
-        renderFiles(state.app.repository.files, false);
-      }
-    }
+    if (ok) finishStashAction();
     return;
   }
   const bulk = event.target.closest("[data-bulk-action]");

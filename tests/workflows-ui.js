@@ -335,6 +335,55 @@ async function verifyPinnedChanges() {
   assert.equal(await pin.getAttribute("aria-pressed"), "false");
 }
 
+async function verifyStashMerge() {
+  const repo = fixture("stash merge");
+  const name = "file with spaces.txt";
+  const base = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
+  const stashLines = [...base];
+  stashLines[1] = "stashed edit";
+  write(repo, name, base.join("\n") + "\n");
+  git(repo, "commit", "-am", "Merge fixture");
+  write(repo, name, stashLines.join("\n") + "\n");
+  write(repo, "stashed-untracked.txt", "extra from stash\n");
+  git(repo, "stash", "push", "-u", "-m", "GitDesk branch stash: main");
+  const stashOID = git(repo, "rev-parse", "stash@{0}");
+  const local = [...base];
+  local[16] = "working edit";
+  write(repo, name, local.join("\n") + "\n");
+  await open(repo);
+
+  const selectStash = async () => {
+    await page.locator("#branchStashList .branch-stash-card").click();
+    await page.locator('[data-branch-stash-action="restore"]').click();
+    await page.getByRole("heading", { name: "Couldn’t restore the stash" }).waitFor();
+  };
+  await page.locator("#viewBranchStashButton").click();
+  await selectStash();
+  assert(!fs.existsSync(path.join(repo, "stashed-untracked.txt")), "restore touched files before confirmation");
+  await page.getByRole("button", { name: "Merge changes", exact: true }).click();
+  await page.locator("#modalLayer").waitFor({ state: "hidden" });
+  const merged = fs.readFileSync(path.join(repo, name), "utf8");
+  assert.match(merged, /stashed edit/);
+  assert.match(merged, /working edit/);
+  assert.equal(fs.readFileSync(path.join(repo, "stashed-untracked.txt"), "utf8"), "extra from stash\n");
+  assert.equal(git(repo, "diff", "--cached", "--name-only"), "");
+  assert.equal(git(repo, "rev-parse", "stash@{0}"), stashOID);
+
+  const conflicting = [...local];
+  conflicting[1] = "incompatible working edit";
+  const expected = conflicting.join("\n") + "\n";
+  write(repo, name, expected);
+  fs.unlinkSync(path.join(repo, "stashed-untracked.txt"));
+  await selectStash();
+  await page.getByRole("button", { name: "Merge changes", exact: true }).click();
+  await page.locator("#stashMergeError").getByText(name, { exact: true }).waitFor();
+  assert.equal(fs.readFileSync(path.join(repo, name), "utf8"), expected);
+  assert(!fs.existsSync(path.join(repo, "stashed-untracked.txt")));
+  assert.equal(git(repo, "diff", "--cached", "--name-only"), "");
+  assert.equal(git(repo, "rev-parse", "stash@{0}"), stashOID);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+}
+
 async function verifyBranchStashList(repo) {
   const tracked = "file with spaces.txt";
   const panel = page.locator("#branchStashPanel");
@@ -1557,6 +1606,10 @@ async function main() {
     await check("Pin changes, filter them, and keep them across branch switches", verifyPinnedChanges);
     return;
   }
+  if (process.argv.includes("--stash-merge-only")) {
+    await check("Restore offers a safe merge for overlapping stash changes", verifyStashMerge);
+    return;
+  }
   if (process.argv.includes("--branch-stashes-only")) {
     await open(repo);
     await check("One-click stash and branch switch saves share the same list", () => verifyBranchStashList(repo));
@@ -2398,6 +2451,7 @@ async function main() {
   }, "API (missing-dependency path)");
   await check("Sync button shows activity, progress, and completion", () => verifySyncButtonProgress(repo));
   await check("Pin changes, filter them, and keep them across branch switches", verifyPinnedChanges);
+  await check("Restore offers a safe merge for overlapping stash changes", verifyStashMerge);
   await check("No uncaught browser errors", async () => assert.deepEqual(errors, []));
 }
 main().catch((error) => {

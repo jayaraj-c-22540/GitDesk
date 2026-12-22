@@ -34,8 +34,9 @@ func (e *Error) Error() string {
 }
 
 type Runner struct {
-	Dir      string
-	Progress func(string)
+	Dir         string
+	Progress    func(string)
+	environment []string
 }
 
 func IsRepository(path string) (string, error) {
@@ -105,6 +106,7 @@ func (r Runner) runCommand(ctx context.Context, input []byte, preview bool, args
 		"LC_ALL=C",
 		"LANG=C",
 	)
+	cmd.Env = append(cmd.Env, r.environment...)
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}
