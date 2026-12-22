@@ -9,10 +9,15 @@ import (
 	"time"
 
 	"gitdesk/internal/app"
+	"gitdesk/internal/version"
 	"gitdesk/internal/webview"
 )
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
+		fmt.Println("gitdesk", version.Version)
+		return
+	}
 	logger := log.New(os.Stderr, "gitdesk: ", log.LstdFlags)
 	application, err := app.New(logger)
 	if err != nil {

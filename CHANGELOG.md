@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — Production release
+
+### Release readiness
+
+- Embed a single checked-in version in native, launcher, and headless builds,
+  with `--version` support.
+- Add reproducible archive checksums and CI coverage for tests plus native and
+  headless builds.
 
 ### Settings
 

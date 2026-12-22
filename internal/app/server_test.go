@@ -15,7 +15,90 @@ import (
 	"time"
 
 	"gitdesk/internal/gitx"
+	"gitdesk/internal/store"
+	"gitdesk/internal/version"
 )
+
+func TestLocalAPIRequiresAuthenticationAndRequestToken(t *testing.T) {
+	const token = "test-token"
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := (&App{token: token}).securityHeaders((&App{token: token}).authenticate(next))
+
+	unauthorized := httptest.NewRecorder()
+	handler.ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthorized API request returned %d", unauthorized.Code)
+	}
+
+	cookieOnly := httptest.NewRequest(http.MethodPost, "/api/action", nil)
+	cookieOnly.AddCookie(&http.Cookie{Name: "gitdesk_session", Value: token})
+	forbidden := httptest.NewRecorder()
+	handler.ServeHTTP(forbidden, cookieOnly)
+	if forbidden.Code != http.StatusForbidden {
+		t.Fatalf("request without CSRF token returned %d", forbidden.Code)
+	}
+
+	authorized := httptest.NewRequest(http.MethodPost, "/api/action", nil)
+	authorized.AddCookie(&http.Cookie{Name: "gitdesk_session", Value: token})
+	authorized.Header.Set("X-GitDesk-Token", token)
+	accepted := httptest.NewRecorder()
+	handler.ServeHTTP(accepted, authorized)
+	if accepted.Code != http.StatusNoContent {
+		t.Fatalf("authorized request returned %d", accepted.Code)
+	}
+	if accepted.Header().Get("Content-Security-Policy") == "" {
+		t.Fatal("security headers are missing")
+	}
+	if accepted.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatal("frame embedding is not denied")
+	}
+}
+
+func TestInitialAuthenticationUsesSecureSessionCookieAttributes(t *testing.T) {
+	const token = "test-token"
+	handler := (&App{token: token}).authenticate(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/?token="+token, nil))
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("initial authentication returned %d", response.Code)
+	}
+	cookies := response.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("expected one session cookie, got %d", len(cookies))
+	}
+	cookie := cookies[0]
+	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" {
+		t.Fatalf("unexpected session cookie attributes: %+v", cookie)
+	}
+}
+
+func TestStateReportsEmbeddedVersion(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &App{store: st}
+	response := httptest.NewRecorder()
+	a.getState(response, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("state returned %d", response.Code)
+	}
+	var envelope struct {
+		Data appState `json:"data"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Data.Version != version.Version {
+		t.Fatalf("state version %q does not match build version %q", envelope.Data.Version, version.Version)
+	}
+}
 
 func TestDiscardPathsRestoresStagedAndWorkingChanges(t *testing.T) {
 	dir := t.TempDir()

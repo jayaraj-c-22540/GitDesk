@@ -28,6 +28,7 @@ import (
 
 	"gitdesk/internal/gitx"
 	"gitdesk/internal/store"
+	"gitdesk/internal/version"
 )
 
 //go:embed web/*
@@ -271,7 +272,7 @@ func (a *App) runner() (gitx.Runner, error) {
 func (a *App) getState(w http.ResponseWriter, _ *http.Request) {
 	cfg := a.store.Get()
 	gitVersion, _ := gitx.Runner{}.Run("--version")
-	state := appState{Version: "0.5.1", Platform: runtime.GOOS + "/" + runtime.GOARCH, GitVersion: strings.TrimSpace(gitVersion), Recent: cfg.Recent, Preferences: cfg.Preferences, Templates: cfg.Templates}
+	state := appState{Version: version.Version, Platform: runtime.GOOS + "/" + runtime.GOARCH, GitVersion: strings.TrimSpace(gitVersion), Recent: cfg.Recent, Preferences: cfg.Preferences, Templates: cfg.Templates}
 	if runner, err := a.runner(); err == nil {
 		if repo, err := runner.State(); err == nil {
 			state.Repository = &repo

@@ -37,9 +37,13 @@ bash tests/smoke.sh
 make test-ui
 ```
 
-Install and authenticate GitHub CLI (`gh auth login`) to enable account
-repositories, pull requests, checks, checkout, failed-check re-runs, and issue
-creation. Core Git workflows do not require GitHub CLI.
+Run `make verify` for the complete headless test suite, native build, and
+embedded version checks. `make package` creates a Linux archive and its SHA-256
+file under `dist/`; set `VERSION` to override the checked-in [`VERSION`](VERSION)
+value for a release candidate.
+
+Core Git workflows use the installed `git` executable and do not require a
+GitHub account or GitHub CLI.
 
 ## Diff and search validation
 

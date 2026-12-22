@@ -7,9 +7,14 @@ import (
 	"syscall"
 
 	"gitdesk/internal/launchenv"
+	"gitdesk/internal/version"
 )
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
+		fmt.Println("gitdesk", version.Version)
+		return
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		fatal("resolve launcher path", err)

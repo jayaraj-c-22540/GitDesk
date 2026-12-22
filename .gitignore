@@ -6,6 +6,7 @@ coverage.html
 .codex-go-cache/
 .codex-go-tmp/
 .tmp/
+dist/
 
 # Local environment files
 .env

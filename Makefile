@@ -1,21 +1,23 @@
 APP := gitdesk
 PREFIX ?= /usr/local
+VERSION ?= $(strip $(shell cat VERSION 2>/dev/null))
 BUILD_DIR ?= $(CURDIR)/bin
 GOTMPDIR ?= $(CURDIR)/.tmp/go-build
 GOCACHE ?= $(CURDIR)/.tmp/go-cache
 NATIVE_BIN := $(BUILD_DIR)/$(APP)-native
+VERSION_LDFLAG := -X gitdesk/internal/version.Version=$(VERSION)
 CLEAN_ENV := env -u LD_LIBRARY_PATH -u LD_PRELOAD -u GTK_PATH -u GTK_EXE_PREFIX -u GTK_DATA_PREFIX -u GTK_MODULES -u GTK_IM_MODULE_FILE -u GIO_EXTRA_MODULES -u GIO_MODULE_DIR -u GI_TYPELIB_PATH -u GSETTINGS_SCHEMA_DIR -u GDK_PIXBUF_MODULE_FILE -u GDK_PIXBUF_MODULEDIR -u LIBGL_DRIVERS_PATH -u LIBVA_DRIVERS_PATH -u VDPAU_DRIVER_PATH -u __EGL_VENDOR_LIBRARY_DIRS
 
-.PHONY: build headless test test-headless test-ui test-ui-workflows test-native-diff run install uninstall package clean
+.PHONY: build headless test test-headless test-ui test-ui-workflows test-native-diff verify run install uninstall package clean
 
 build:
 	mkdir -p $(BUILD_DIR) $(GOTMPDIR) $(GOCACHE)
-	$(CLEAN_ENV) GOTMPDIR=$(GOTMPDIR) GOCACHE=$(GOCACHE) go build -buildvcs=false -trimpath -ldflags="-s -w" -o $(NATIVE_BIN) ./cmd/gitdesk
-	GOTMPDIR=$(GOTMPDIR) GOCACHE=$(GOCACHE) CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o $(BUILD_DIR)/$(APP) ./cmd/gitdesk-launcher
+	$(CLEAN_ENV) GOTMPDIR=$(GOTMPDIR) GOCACHE=$(GOCACHE) go build -buildvcs=false -trimpath -ldflags="-s -w $(VERSION_LDFLAG)" -o $(NATIVE_BIN) ./cmd/gitdesk
+	GOTMPDIR=$(GOTMPDIR) GOCACHE=$(GOCACHE) CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w $(VERSION_LDFLAG)" -o $(BUILD_DIR)/$(APP) ./cmd/gitdesk-launcher
 
 headless:
 	mkdir -p $(BUILD_DIR) $(GOTMPDIR) $(GOCACHE)
-	GOTMPDIR=$(GOTMPDIR) GOCACHE=$(GOCACHE) CGO_ENABLED=0 go build -buildvcs=false -tags headless -trimpath -o $(BUILD_DIR)/$(APP)-headless ./cmd/gitdesk
+	GOTMPDIR=$(GOTMPDIR) GOCACHE=$(GOCACHE) CGO_ENABLED=0 go build -buildvcs=false -tags headless -trimpath -ldflags="$(VERSION_LDFLAG)" -o $(BUILD_DIR)/$(APP)-headless ./cmd/gitdesk
 
 test:
 	mkdir -p $(GOTMPDIR) $(GOCACHE)
@@ -61,6 +63,11 @@ test-native-diff: headless
 	$(CLEAN_ENV) $(CC) -Wall -Wextra tests/native-diff.c -o .tmp/qa-native-diff/gitdesk-native $$(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1)
 	node tests/workflows-ui.js $(BUILD_DIR)/$(APP)-headless .tmp/native-diff-results.json --native-diff-regressions-only
 
+verify: test-headless headless build
+	@test "$$($(NATIVE_BIN) --version)" = "gitdesk $(VERSION)"
+	@test "$$($(BUILD_DIR)/$(APP) --version)" = "gitdesk $(VERSION)"
+	@test "$$($(BUILD_DIR)/$(APP)-headless --version)" = "gitdesk $(VERSION)"
+
 run: build
 	$(BUILD_DIR)/$(APP)
 
@@ -78,7 +85,7 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/gitdesk.svg
 
 package: build
-	bash scripts/package.sh
+	VERSION=$(VERSION) bash scripts/package.sh
 
 clean:
 	rm -rf bin dist .tmp

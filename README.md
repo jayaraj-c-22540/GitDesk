@@ -1,8 +1,15 @@
 # GitDesk
 
-GitDesk is an original, single-window Git client for Ubuntu. It is a Go desktop application with an embedded HTML/CSS/JavaScript interface. The Go process starts a loopback-only web server and presents it inside a native WebKitGTK window; it does not start Chrome, Firefox, or another external browser.
+GitDesk is an original Git client for Ubuntu with an independent workspace
+window per repository task. It is a Go desktop application with an embedded
+HTML/CSS/JavaScript interface. The Go process starts a loopback-only web server
+and presents it inside native WebKitGTK windows; it does not start Chrome,
+Firefox, or another external browser.
 
-Current source version: **0.5.1**.
+Current source version: **1.0.0**.
+
+The version embedded in every build is sourced from [`VERSION`](VERSION).
+Use `gitdesk --version` to inspect an installed binary.
 
 The project does **not** copy or depend on GitHub Desktop, a GitHub Desktop Linux fork, Electron, Wails, or another Git GUI codebase. The UI, API, Git command layer, native window bridge, and packaging in this repository were written specifically for this project.
 
