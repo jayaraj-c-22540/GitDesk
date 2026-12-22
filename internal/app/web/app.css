@@ -2803,7 +2803,8 @@ select {
 }
 
 .history-panel {
-  grid-template-rows: 44px 64px minmax(0, 1fr) 36px;
+  grid-template-rows: 44px 64px minmax(0, 1fr);
+  grid-auto-rows: 36px;
 }
 
 .history-search {

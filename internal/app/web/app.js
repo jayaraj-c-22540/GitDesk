@@ -2436,26 +2436,34 @@ function clearSelectedDiffLines() {
 
 async function loadHistory(reset = false) {
   if (!state.app?.repository) return;
-  const request = ++state.historyLoadSequence;
   const list = $("#historyList");
   const more = $("#historyMore");
+  if (!reset && (more.disabled || more.classList.contains("hidden"))) return;
+  const request = ++state.historyLoadSequence;
+  const pageSize = 100;
   more.disabled = true;
-  if (reset) window.gitdeskMotion.beginContentChange(list);
+  if (reset) {
+    more.classList.add("hidden");
+    window.gitdeskMotion.beginContentChange(list);
+  }
   setBusy(true, "Loading history…");
   try {
     const qs = new URLSearchParams({
-      limit: "100",
+      limit: String(pageSize + 1),
       skip: String(reset ? 0 : state.historySkip),
       query: state.historyQuery,
     });
-    const items = await api(`/api/history?${qs}`);
+    const page = await api(`/api/history?${qs}`);
     if (request !== state.historyLoadSequence) return;
+    const items = page.slice(0, pageSize);
     const previousLength = reset ? 0 : state.history.length;
     if (reset) state.history = [];
     state.history.push(...items);
     state.historySkip = state.history.length;
     renderHistory(previousLength);
-    more.disabled = items.length < 100;
+    const hasOlderCommits = page.length > pageSize;
+    more.classList.toggle("hidden", !hasOlderCommits);
+    more.disabled = !hasOlderCommits;
     if (reset && !items.length && state.tab === "history" && outgoingContent?.id === "diffView") {
       clearWorkingTreeContent();
       $("#contentTitle").textContent = "No commits found";
@@ -2476,7 +2484,7 @@ async function loadHistory(reset = false) {
     }
   } catch (error) {
     if (request !== state.historyLoadSequence) return;
-    more.disabled = state.history.length < 100;
+    more.disabled = more.classList.contains("hidden");
     if (state.tab === "history" && outgoingContent?.id === "diffView") {
       clearWorkingTreeContent();
       $("#contentTitle").textContent = "Unable to load history";

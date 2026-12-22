@@ -46,6 +46,8 @@
 - Edit commit titles and descriptions from History, including pushed commits.
   Editing an older commit rewrites its descendants on the current branch and
   creates a local recovery branch without changing the files or index.
+- Hide **Load older commits** when the current history or search has no more
+  results, even if the last page is full.
 - Cherry-pick from History by choosing a local destination branch instead of
   reapplying a commit to the branch that already contains it.
 

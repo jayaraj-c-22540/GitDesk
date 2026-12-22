@@ -2073,6 +2073,38 @@ async function verifyDivergenceRecovery() {
   await action("undo-commit", {}, false);
 }
 
+async function verifyHistoryPagination() {
+  const paginated = fixture("paginated history");
+  for (let index = 0; index < 199; index++) {
+    git(paginated, "commit", "--allow-empty", "-m", `${index < 100 ? "Group A" : "Group B"} ${index}`);
+  }
+  const previous = fixture("previous history repository");
+  write(previous, "pending.txt", "uncommitted change\n");
+  await open(previous);
+  await page.locator("#fileFilter").fill("previous repository filter");
+  await open(paginated);
+  assert.equal(await page.locator("#fileFilter").inputValue(), "");
+  const search = page.locator("#historySearch");
+  assert.equal(await search.inputValue(), "");
+  const more = page.locator("#historyMore");
+  await page.locator('[data-tab="history"]').click();
+  await page.waitForFunction(() => document.querySelectorAll(".history-item").length === 100);
+  assert(await more.isVisible() && await more.isEnabled());
+  await more.click();
+  await page.waitForFunction(() => document.querySelectorAll(".history-item").length === 200);
+  const ids = await page.locator(".history-item").evaluateAll((nodes) => nodes.map((node) => node.dataset.commit));
+  assert.equal(new Set(ids).size, 200);
+  assert(!(await more.isVisible()), "pagination stayed visible after an exactly full last page");
+
+  for (const [query, expected] of [["Group A", 100], ["Initial commit", 1], ["no matches here", 0]]) {
+    await search.fill(query);
+    await search.press("Enter");
+    await page.waitForFunction((count) => document.querySelectorAll(".history-item").length === count, expected);
+    assert(!(await more.isVisible()), `pagination stayed visible for an exhausted search: ${query}`);
+  }
+  await page.locator('[data-tab="changes"]').click();
+}
+
 async function main() {
   const launchBin = path.join(root, "launch-bin");
   fs.mkdirSync(launchBin);
@@ -2125,6 +2157,10 @@ async function main() {
   }
   if (process.argv.includes("--history-performance-only")) {
     await check("History and commit selection responsiveness", measureHistory);
+    return;
+  }
+  if (process.argv.includes("--history-pagination-only")) {
+    await check("History pagination only appears when older results exist", verifyHistoryPagination);
     return;
   }
   if (process.argv.includes("--appearance-only")) {
@@ -2798,24 +2834,7 @@ async function main() {
     await page.unroute("**/api/history?*");
     await page.locator('[data-tab="changes"]').click();
   });
-  await check("History pagination beyond 100 commits without duplicates", async () => {
-    const paginated = fixture("paginated history");
-    for (let index = 0; index < 105; index++) git(paginated, "commit", "--allow-empty", "-m", `History entry ${index}`);
-    await page.locator("#fileFilter").fill("previous repository filter");
-    await open(paginated);
-    assert.equal(await page.locator("#fileFilter").inputValue(), "");
-    assert.equal(await page.locator("#historySearch").inputValue(), "");
-    await page.locator('[data-tab="history"]').click();
-    await page.waitForFunction(() => document.querySelectorAll(".history-item").length === 100);
-    await ready();
-    assert(await page.locator("#historyMore").isEnabled());
-    await page.locator("#historyMore").click();
-    await page.waitForFunction(() => document.querySelectorAll(".history-item").length === 106);
-    const ids = await page.locator(".history-item").evaluateAll((nodes) => nodes.map((node) => node.dataset.commit));
-    assert.equal(new Set(ids).size, 106);
-    assert(await page.locator("#historyMore").isDisabled());
-    await page.locator('[data-tab="changes"]').click();
-  });
+  await check("History pagination only appears when older results exist", verifyHistoryPagination);
   await check("History and commit selection responsiveness", measureHistory);
   await check("Remote Track starts from the selected remote branch", async () => {
     const tracking = fixture("tracking repository");
