@@ -2992,10 +2992,13 @@ function openPopoverAt(x, y, content, width = 270) {
 }
 
 function commitContextMenu(commit, x, y) {
+  const repo = state.app.repository;
   const item = (action, label) =>
     `<button class="popover-item" data-commit-action="${action}" data-ref="${html(commit.oid)}">${html(label)}</button>`;
+  const editMessage = commit.oid === repo.head && repo.canUndoCommit && !repo.operation
+    ? item("edit-message", "Edit message…") : "";
   openPopoverAt(x, y,
-    `${item("revert", "Revert changes in commit")}<div class="popover-divider"></div>${item("create-branch", "Create branch from commit…")}${item("create-tag", "Create tag…")}${item("cherry-pick", "Cherry-pick commit…")}<div class="popover-divider"></div>${item("copy-sha", "Copy SHA")}`,
+    `${editMessage}${item("revert", "Revert changes in commit")}<div class="popover-divider"></div>${item("create-branch", "Create branch from commit…")}${item("create-tag", "Create tag…")}${item("cherry-pick", "Cherry-pick commit…")}<div class="popover-divider"></div>${item("copy-sha", "Copy SHA")}`,
     280,
   );
 }
@@ -3484,6 +3487,31 @@ const dialogs = {
       body: `<div class="notice warning">Rebase rewrites commits. Avoid rebasing shared history unless your team expects it.</div><form class="form-grid">${field("ref", "Rebase onto", "", { required: true })}</form>`,
       submit: "Start rebase",
       onSubmit: (v) => perform("rebase", v, "Rebase completed"),
+    });
+  },
+  editCommitMessage(commit) {
+    showModal({
+      title: "Edit commit message",
+      body: `<p class="notice">This replaces the latest commit with a new one. Staged and working-tree changes are not included.</p>
+        <form class="form-grid">
+          <div class="field"><label for="editCommitTitle">Title</label>
+            <input id="editCommitTitle" name="title" value="${html(commit.subject)}" maxlength="200" required></div>
+          <div class="field"><label for="editCommitDescription">Description (optional)</label>
+            <textarea id="editCommitDescription" name="description" rows="3">\n${html(commit.body?.trimEnd() || "")}</textarea></div>
+        </form>`,
+      submit: "Confirm",
+      onSubmit: ({ title, description }, form) => {
+        const summary = title.trim();
+        if (!summary) {
+          const input = $("#editCommitTitle", form);
+          input.value = "";
+          input.reportValidity();
+          return false;
+        }
+        const body = description.trim();
+        const message = body ? `${summary}\n\n${body}` : summary;
+        return perform("amend-message", { ref: commit.oid, message }, "Commit message updated");
+      },
     });
   },
   cherryPick(ref = "") {
@@ -4447,7 +4475,11 @@ document.addEventListener("click", async (event) => {
   if (commitAction) {
     closePopover();
     const { commitAction: action, ref } = commitAction.dataset;
-    if (action === "revert") await perform("revert-commit", { ref }, "Commit reverted");
+    if (action === "edit-message") {
+      const commit = state.history.find((entry) => entry.oid === ref);
+      if (!commit) return toast("Commit is no longer in History", "Select the commit again.", "error");
+      dialogs.editCommitMessage(commit);
+    } else if (action === "revert") await perform("revert-commit", { ref }, "Commit reverted");
     else if (action === "create-branch") dialogs.newBranch(ref);
     else if (action === "create-tag")
       showModal({

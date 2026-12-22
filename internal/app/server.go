@@ -1390,10 +1390,21 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 	case "undo-commit":
 		return g.UndoCommit()
 	case "amend-message":
-		if q.Message == "" {
+		message := strings.TrimSpace(q.Message)
+		if message == "" {
 			return "", errors.New("message is required")
 		}
-		return g.Run("commit", "--amend", "-m", q.Message)
+		state, err := g.State()
+		if err != nil {
+			return "", err
+		}
+		if q.Ref != "" && q.Ref != state.Head {
+			return "", errors.New("the selected commit is no longer the latest commit; reopen History and select it again")
+		}
+		if !state.CanUndoCommit || state.Operation != "" {
+			return "", errors.New("only the latest unpublished commit can be edited, and no Git operation can be in progress")
+		}
+		return g.Run("commit", "--amend", "--only", "-m", message)
 	case "revert-commit":
 		if e := refOK(); e != nil {
 			return "", e

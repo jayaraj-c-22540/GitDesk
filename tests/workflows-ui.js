@@ -1244,6 +1244,55 @@ async function verifyCleanChangesSidebar() {
   await page.keyboard.press("Escape");
 }
 
+async function verifyEditCommitMessage() {
+  const repo = fixture("edit commit message");
+  const remote = path.join(root, "edit-message.git");
+  git(root, "init", "--bare", remote);
+  git(repo, "remote", "add", "origin", remote);
+  git(repo, "push", "-u", "origin", "main");
+  write(repo, "committed.txt", "original contents\n");
+  git(repo, "add", "committed.txt");
+  git(repo, "commit", "-m", "Original <title>", "-m", "First line\nSecond & final line");
+  const oldHead = git(repo, "rev-parse", "HEAD");
+  const oldTree = git(repo, "rev-parse", "HEAD^{tree}");
+  write(repo, "staged.txt", "leave in index\n");
+  git(repo, "add", "staged.txt");
+  write(repo, "committed.txt", "leave unstaged\n");
+  const changes = git(repo, "status", "--porcelain");
+  await open(repo);
+  await page.locator('[data-tab="history"]').click();
+  const menu = page.locator("#popover");
+  const edit = menu.getByRole("button", { name: "Edit message…" });
+  const openMenu = async (subject) => {
+    await page.locator(".history-item").filter({ hasText: subject }).click({ button: "right" });
+    await menu.getByRole("button", { name: "Copy SHA" }).waitFor();
+  };
+  await openMenu("Initial commit");
+  assert.equal(await edit.count(), 0, "an older commit offered message editing");
+  await page.keyboard.press("Escape");
+
+  await openMenu("Original <title>");
+  await edit.click();
+  assert.equal(await page.getByLabel("Title", { exact: true }).inputValue(), "Original <title>");
+  assert.equal(await page.getByLabel("Description (optional)").inputValue(), "First line\nSecond & final line");
+  await submit({ title: "Updated title", description: "Updated description\nAnother line" });
+  const head = git(repo, "rev-parse", "HEAD");
+  assert.notEqual(head, oldHead);
+  assert.equal(git(repo, "log", "-1", "--format=%B"), "Updated title\n\nUpdated description\nAnother line");
+  assert.equal(git(repo, "rev-parse", "HEAD^{tree}"), oldTree);
+  assert.equal(git(repo, "status", "--porcelain"), changes);
+  await action("amend-message", { ref: oldHead, message: "Stale edit" }, false);
+  assert.equal(git(repo, "rev-parse", "HEAD"), head);
+
+  git(repo, "push");
+  await refresh();
+  await openMenu("Updated title");
+  assert.equal(await edit.count(), 0, "a published commit offered message editing");
+  await page.keyboard.press("Escape");
+  await action("amend-message", { ref: head, message: "Published edit" }, false);
+  assert.equal(git(repo, "rev-parse", "HEAD"), head);
+}
+
 async function verifyCherryPickDestination() {
   const repo = fixture("history cherry-pick");
   git(repo, "branch", "destination");
@@ -2059,6 +2108,10 @@ async function main() {
     await check("Cherry-pick from History to a selected destination branch", verifyCherryPickDestination);
     return;
   }
+  if (process.argv.includes("--edit-message-only")) {
+    await check("Edit the latest unpublished commit message without touching staged changes", verifyEditCommitMessage);
+    return;
+  }
   if (process.argv.includes("--diff-search-only")) {
     await check("Text search within diffs and branch review", verifyDiffSearch);
     return;
@@ -2184,6 +2237,7 @@ async function main() {
   await check("Changes file right-click opens the file actions menu", verifyChangesContextMenu);
   await check("Clean Changes sidebar hides file controls but keeps saved stashes", verifyCleanChangesSidebar);
   await check("Cherry-pick from History to a selected destination branch", verifyCherryPickDestination);
+  await check("Edit the latest unpublished commit message without touching staged changes", verifyEditCommitMessage);
   await check("Repository and branch selectors open on hover without taking keyboard focus", verifySelectorHover);
   await open(repo);
   await check("File search, scopes, stage/unstage, mixed state and bulk controls", async () => {
