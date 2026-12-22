@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -21,10 +22,11 @@ type Preferences struct {
 }
 
 type Config struct {
-	Reviews     map[string]Review `json:"reviews,omitempty"`
-	Current     string            `json:"current"`
-	Recent      []string          `json:"recent"`
-	Preferences Preferences       `json:"preferences"`
+	Pinned      map[string][]string `json:"pinned,omitempty"`
+	Reviews     map[string]Review   `json:"reviews,omitempty"`
+	Current     string              `json:"current"`
+	Recent      []string            `json:"recent"`
+	Preferences Preferences         `json:"preferences"`
 }
 
 type Store struct {
@@ -108,6 +110,41 @@ func (s *Store) RemoveRecent(path string) error {
 	return s.saveLocked()
 }
 
+func (s *Store) PinnedPaths(repo string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.cfg.Pinned[repo])
+}
+
+func (s *Store) SetPinnedPath(repo, path string, pinned bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous := s.cfg.Pinned[repo]
+	index := slices.Index(previous, path)
+	if pinned == (index >= 0) {
+		return nil
+	}
+	if s.cfg.Pinned == nil {
+		s.cfg.Pinned = make(map[string][]string)
+	}
+	if pinned {
+		s.cfg.Pinned[repo] = append(slices.Clone(previous), path)
+	} else if len(previous) == 1 {
+		delete(s.cfg.Pinned, repo)
+	} else {
+		s.cfg.Pinned[repo] = slices.Delete(slices.Clone(previous), index, index+1)
+	}
+	if err := s.saveLocked(); err != nil {
+		if len(previous) == 0 {
+			delete(s.cfg.Pinned, repo)
+		} else {
+			s.cfg.Pinned[repo] = previous
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *Store) SetPreferences(p Preferences) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -139,6 +176,7 @@ func (s *Store) saveLocked() error {
 func clone(cfg Config) Config {
 	copyOf := cfg
 	copyOf.Reviews = nil
+	copyOf.Pinned = nil
 	copyOf.Recent = append([]string(nil), cfg.Recent...)
 	return copyOf
 }

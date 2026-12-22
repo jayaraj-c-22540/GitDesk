@@ -61,6 +61,7 @@ type appState struct {
 	Platform   string `json:"platform"`
 	GitVersion string `json:"gitVersion"`
 
+	PinnedPaths []string              `json:"pinnedPaths,omitempty"`
 	Recent      []string              `json:"recent"`
 	Preferences store.Preferences     `json:"preferences"`
 	Repository  *gitx.RepositoryState `json:"repository,omitempty"`
@@ -271,6 +272,7 @@ func (a *App) getState(w http.ResponseWriter, _ *http.Request) {
 	if runner, err := a.runner(); err == nil {
 		if repo, err := runner.State(); err == nil {
 			state.Repository = &repo
+			state.PinnedPaths = a.store.PinnedPaths(repo.Path)
 		} else {
 			writeGitError(w, err)
 			return
@@ -849,6 +851,13 @@ func actionUsesIndex(name string) bool {
 	}
 }
 
+func (a *App) pinnedPaths(repo string) []string {
+	if a.store == nil {
+		return nil
+	}
+	return a.store.PinnedPaths(repo)
+}
+
 func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 	refOK := func() error { return gitx.ValidateRef(q.Ref) }
 	targetOK := func() error { return gitx.ValidateRef(q.Target) }
@@ -922,8 +931,16 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 			}
 		}
 		return a.discardPaths(g, paths)
+	case "pin-file", "unpin-file":
+		if err := gitx.ValidatePath(q.Path); err != nil {
+			return "", err
+		}
+		if filepath.Clean(q.Path) != q.Path {
+			return "", errors.New("use a repository-relative file path")
+		}
+		return "", a.store.SetPinnedPath(g.Dir, q.Path, q.Name == "pin-file")
 	case "stage-all":
-		return g.Run("add", "--all")
+		return g.StageAllUnpinned(a.pinnedPaths(g.Dir))
 	case "unstage-all":
 		if _, err := g.Run("rev-parse", "--verify", "HEAD"); err != nil {
 			return g.Run("rm", "--cached", "-r", ".")
@@ -1045,7 +1062,7 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 			return "", errors.New("invalid branch-switch mode")
 		}
 		_, remoteErr := g.Run("show-ref", "--verify", "refs/remotes/"+q.Ref)
-		return g.SwitchBranch(q.Ref, remoteErr == nil, q.Mode)
+		return g.SwitchBranch(q.Ref, remoteErr == nil, q.Mode, a.pinnedPaths(g.Dir)...)
 	case "checkout-commit":
 		if e := refOK(); e != nil {
 			return "", e

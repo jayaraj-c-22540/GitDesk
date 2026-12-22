@@ -214,6 +214,11 @@ const hostLabel = (provider = "") =>
   ({ github: "GitHub", gitlab: "GitLab", bitbucket: "Bitbucket" })[
     provider.toLowerCase()
   ] || "remote";
+function pinnedFilePath(file) {
+  const pinned = state.app?.pinnedPaths || [];
+  return [file.path, file.oldPath].find((path) => pinned.includes(path));
+}
+
 const visibleChangedFiles = (files = state.app?.repository?.files || []) => {
   const query = state.fileFilter.trim().toLowerCase();
   return files.filter((file) => {
@@ -225,6 +230,7 @@ const visibleChangedFiles = (files = state.app?.repository?.files || []) => {
     if (state.fileScope === "staged") return isIndexChanged(file);
     if (state.fileScope === "unstaged") return isWorktreeChanged(file);
     if (state.fileScope === "conflicted") return !!file.conflicted;
+    if (state.fileScope === "kept") return !!pinnedFilePath(file);
     return true;
   }).sort((a, b) => a.path === b.path ? 0 : a.path < b.path ? -1 : 1);
 };
@@ -319,7 +325,74 @@ async function api(path, options = {}) {
   }
 }
 
+const syncProgressActions = new Set([
+  "fetch", "pull", "push", "branch-publish", "resolve-divergence", "update-from-default",
+]);
+
+// Git reports progress per phase. Reserve the final percent for a successful exit.
+const syncProgressPhases = {
+  "Counting objects": [0, 8],
+  "Compressing objects": [8, 20],
+  "Receiving objects": [20, 85],
+  "Writing objects": [20, 85],
+  "Resolving deltas": [85, 94],
+  "Updating files": [94, 99],
+  "Checking out files": [94, 99],
+  "Filtering content": [94, 99],
+};
+
+let syncProgressReset;
+
+function beginSyncProgress() {
+  const button = $("#syncButton");
+  let displayed = 0;
+  const reset = () => {
+    delete button.dataset.syncProgress;
+    button.removeAttribute("aria-busy");
+    button.style.removeProperty("--sync-progress");
+  };
+
+  clearTimeout(syncProgressReset);
+  reset();
+  button.dataset.syncProgress = "indeterminate";
+  button.setAttribute("aria-busy", "true");
+
+  return {
+    update(message) {
+      const match = /^(?:remote: )?([^:]+):\s*(\d{1,3})%/.exec(message);
+      const range = match && syncProgressPhases[match[1]];
+      if (!range) return;
+      const [start, end] = range;
+      const percent = Math.min(100, Number(match[2]));
+      displayed = Math.max(displayed, start + (end - start) * percent / 100);
+      button.dataset.syncProgress = "determinate";
+      button.style.setProperty("--sync-progress", `${displayed}%`);
+    },
+    finish(succeeded) {
+      if (!succeeded) {
+        reset();
+        return;
+      }
+      const complete = () => {
+        button.removeAttribute("aria-busy");
+        button.dataset.syncProgress = "complete";
+        syncProgressReset = setTimeout(reset, 300);
+      };
+      button.dataset.syncProgress = "finishing";
+      button.style.setProperty("--sync-progress", "100%");
+      if (window.gitdeskMotion.reduced) complete();
+      else {
+        const duration = parseFloat(getComputedStyle(button).getPropertyValue("--sync-fill-duration"));
+        syncProgressReset = setTimeout(complete, duration);
+      }
+    },
+  };
+}
+
 async function remoteOperation(path, options) {
+  const syncProgress = path === "/api/action" && syncProgressActions.has(options.body?.name)
+    ? beginSyncProgress() : null;
+  let succeeded = false;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
@@ -342,6 +415,7 @@ async function remoteOperation(path, options) {
       });
       if (active && response.message && response.message !== message) {
         message = response.message;
+        syncProgress?.update(message);
         display.textContent = message;
         $("#statusMessage").textContent = message;
       }
@@ -353,8 +427,11 @@ async function remoteOperation(path, options) {
   };
   timer = setTimeout(poll, 120);
   try {
-    return await api(path, { ...options, headers: { "X-GitDesk-Progress": id } });
+    const result = await api(path, { ...options, headers: { "X-GitDesk-Progress": id } });
+    succeeded = true;
+    return result;
   } finally {
+    syncProgress?.finish(succeeded);
     active = false;
     clearTimeout(timer);
     controller.abort();
@@ -1127,9 +1204,10 @@ function showBranchSwitchChoice(target) {
   if (!repo) return;
   $("#modalEyebrow").textContent = "SWITCH BRANCH";
   $("#modalTitle").textContent = `Switch to ${target}?`;
-  $("#modalBody").innerHTML = `<p class="branch-switch-copy"><b>${html(repo.branch)}</b> has uncommitted changes.</p>`;
+  const hasPinnedChanges = repo.files.some(pinnedFilePath);
+  $("#modalBody").innerHTML = `<p class="branch-switch-copy"><b>${html(repo.branch)}</b> has uncommitted changes.${hasPinnedChanges ? " Pinned files come with you when you choose Leave here." : ""}</p>`;
   $(".modal").style.width = "";
-  $("#modalFooter").innerHTML = `<button class="secondary-button" data-command="close-modal">Cancel</button><button class="secondary-button" id="bringBranchChanges" title="Carry the current uncommitted changes to ${html(target)}">Bring changes</button><button class="primary-button" id="leaveBranchChanges" title="Save the changes on ${html(repo.branch)} and switch with a clean working tree">Leave here</button>`;
+  $("#modalFooter").innerHTML = `<button class="secondary-button" data-command="close-modal">Cancel</button><button class="secondary-button" id="bringBranchChanges" title="Carry the current uncommitted changes to ${html(target)}">Bring changes</button><button class="primary-button" id="leaveBranchChanges" title="Save unpinned changes on ${html(repo.branch)} and switch branches">Leave here</button>`;
   window.gitdeskMotion.openOverlay($("#modalLayer"));
 
   const run = async (mode, button) => {
@@ -1138,7 +1216,7 @@ function showBranchSwitchChoice(target) {
     const ok = await perform(
       "branch-switch",
       { ref: target, mode },
-      mode === "leave" ? "Changes saved and branch switched" : "Changes brought to branch",
+      mode === "leave" ? "Branch switched" : "Changes brought to branch",
     );
     if (ok && button.isConnected) closeModal();
     else if (button.isConnected) {
@@ -1264,7 +1342,8 @@ function updateFileRows(list, entries, files, emptyMarkup) {
 const fileScopes = {
   all: { label: "All", next: "staged" },
   staged: { label: "Staged", next: "unstaged" },
-  unstaged: { label: "Working", next: "all" },
+  unstaged: { label: "Working", next: "kept" },
+  kept: { label: "Kept", next: "all" },
   conflicted: { label: "Conflicted", next: "staged" },
 };
 
@@ -1319,6 +1398,19 @@ function renderFileScope() {
   conflictButton.setAttribute("aria-pressed", String(conflictsOnly));
 }
 
+async function toggleFilePin(path, button) {
+  const file = state.app?.repository?.files.find((item) => item.path === path);
+  if (!file) return;
+  const pinned = pinnedFilePath(file);
+  const restoreFocus = button === document.activeElement;
+  const changed = await perform(pinned ? "unpin-file" : "pin-file", { path: pinned || path },
+    pinned ? "File unpinned" : "File kept across branch switches");
+  if (changed && restoreFocus) {
+    const replacement = $$("[data-file-pin]").find((pin) => pin.dataset.filePin === path);
+    (replacement || $("#cycleFileScope")).focus();
+  }
+}
+
 function renderFiles(files, preserveSelection) {
   const conflictCount = files.filter((file) => file.conflicted).length;
   $("#overviewConflicts").textContent = conflictCount;
@@ -1363,10 +1455,12 @@ function renderFiles(files, preserveSelection) {
             const stageState = fileStageState(file);
             const selected = state.selectedFile?.path === file.path ? "selected" : "";
             const code = statusCode(file.conflicted ? "conflicted" : file.kind);
+            const pinned = !!pinnedFilePath(file);
+            const pinLabel = pinned ? "Kept across branch switches. Click to unpin" : "Keep across branch switches";
             return { path: file.path, markup: `<div class="file-row ${selected} stage-${stageState} ${file.conflicted ? "conflicted" : ""}" data-file="${html(file.path)}" data-stage-state="${stageState}">
       ${stageToggleButton(file)}
       <button class="file-path" data-file="${html(file.path)}"><strong>${html(basename(file.path))}</strong><small>${html(fileLocation(file))}</small></button>
-      <div class="status-badges">${indexChanged ? `<span class="badge staged ${html(file.kind)}" title="Staged changes">${code}</span>` : ""}${workChanged ? `<span class="badge ${html(file.kind)}" title="Working tree changes">${code}</span>` : ""}<button class="tiny-button icon-only" data-file-menu="${html(file.path)}" aria-label="File actions" title="File actions">${icon("more-horizontal")}</button></div>
+      <div class="status-badges"><button type="button" class="tiny-button icon-only file-pin" data-file-pin="${html(file.path)}" aria-pressed="${pinned}" aria-label="${pinLabel}" title="${pinLabel}">${icon("pin")}</button>${indexChanged ? `<span class="badge staged ${html(file.kind)}" title="Staged changes">${code}</span>` : ""}${workChanged ? `<span class="badge ${html(file.kind)}" title="Working tree changes">${code}</span>` : ""}<button class="tiny-button icon-only" data-file-menu="${html(file.path)}" aria-label="File actions" title="File actions">${icon("more-horizontal")}</button></div>
     </div>` };
           });
     updateFileRows(list, entries, files, files.length
@@ -1384,16 +1478,18 @@ function renderFiles(files, preserveSelection) {
     ? `${partial} ${partial === 1 ? "file has" : "files have"} both staged and working-tree changes`
     : "";
 
-  const bulkState = bulkStageState(filtered);
-  const bulkTitle = !filtered.length
+  const bulkFiles = filtered.filter((file) => !pinnedFilePath(file));
+  const bulkState = bulkStageState(bulkFiles);
+  const bulkTarget = bulkFiles.length === filtered.length ? "visible files" : "visible unpinned files";
+  const bulkTitle = !bulkFiles.length
     ? "No visible files to stage"
     : bulkState === "full"
-      ? "Unstage all visible files"
+      ? `Unstage all ${bulkTarget}`
       : bulkState === "partial"
-        ? "Stage all remaining changes in the visible files"
-        : "Stage all visible files";
+        ? `Stage all remaining changes in the ${bulkTarget}`
+        : `Stage all ${bulkTarget}`;
   syncStageToggle($("#toggleAll"), bulkState, {
-    disabled: !filtered.length,
+    disabled: !bulkFiles.length,
     title: bulkTitle,
   });
   $("#commitButton").disabled = staged === 0;
@@ -2727,7 +2823,8 @@ function openFileActions(fileMenu, pointer) {
     ? "Unstage staged changes"
     : "Unstage file";
   const extension = basename(path).includes(".");
-  const menu = `${f?.conflicted ? `<div class="popover-section">Resolve conflict</div><button class="popover-item" data-file-action="conflict-ours" data-path="${html(path)}">Use current branch version</button><button class="popover-item" data-file-action="conflict-theirs" data-path="${html(path)}">Use incoming version</button><button class="popover-item" data-file-action="conflict-resolved" data-path="${html(path)}">Mark as resolved</button><div class="popover-divider"></div>` : ""}<button class="popover-item" data-file-action="stage" data-path="${html(path)}" ${canStage ? "" : "disabled"}>${stageLabel}</button><button class="popover-item" data-file-action="unstage" data-path="${html(path)}" ${canUnstage ? "" : "disabled"}>${unstageLabel}</button><button class="popover-item" data-file-action="patch" data-path="${html(path)}">Apply partial patch…</button><div class="popover-divider"></div><button class="popover-item" data-file-action="open" data-path="${html(path)}">Open in editor</button><button class="popover-item" data-file-action="reveal" data-path="${html(path)}">Show in file manager</button><button class="popover-item" data-file-action="copy-path" data-path="${html(path)}">Copy relative path</button><div class="popover-divider"></div><button class="popover-item" data-file-action="ignore-path" data-path="${html(path)}">Ignore this path</button><button class="popover-item" data-file-action="ignore-extension" data-path="${html(path)}" ${extension ? "" : "disabled"}>Ignore files with this extension</button><div class="popover-divider"></div><button class="popover-item danger-item" data-file-action="discard" data-path="${html(path)}">${f?.kind === "untracked" ? "Move untracked path to Trash" : "Discard working changes"}</button>`;
+  const pinLabel = pinnedFilePath(f) ? "Stop keeping across branch switches" : "Keep across branch switches";
+  const menu = `${f?.conflicted ? `<div class="popover-section">Resolve conflict</div><button class="popover-item" data-file-action="conflict-ours" data-path="${html(path)}">Use current branch version</button><button class="popover-item" data-file-action="conflict-theirs" data-path="${html(path)}">Use incoming version</button><button class="popover-item" data-file-action="conflict-resolved" data-path="${html(path)}">Mark as resolved</button><div class="popover-divider"></div>` : ""}<button class="popover-item" data-file-action="stage" data-path="${html(path)}" ${canStage ? "" : "disabled"}>${stageLabel}</button><button class="popover-item" data-file-action="unstage" data-path="${html(path)}" ${canUnstage ? "" : "disabled"}>${unstageLabel}</button><button class="popover-item" data-file-action="patch" data-path="${html(path)}">Apply partial patch…</button><div class="popover-divider"></div><button class="popover-item" data-file-action="open" data-path="${html(path)}">Open in editor</button><button class="popover-item" data-file-action="reveal" data-path="${html(path)}">Show in file manager</button><button class="popover-item" data-file-action="copy-path" data-path="${html(path)}">Copy relative path</button><button class="popover-item" data-file-action="pin" data-path="${html(path)}">${pinLabel}</button><div class="popover-divider"></div><button class="popover-item" data-file-action="ignore-path" data-path="${html(path)}">Ignore this path</button><button class="popover-item" data-file-action="ignore-extension" data-path="${html(path)}" ${extension ? "" : "disabled"}>Ignore files with this extension</button><div class="popover-divider"></div><button class="popover-item danger-item" data-file-action="discard" data-path="${html(path)}">${f?.kind === "untracked" ? "Move untracked path to Trash" : "Discard working changes"}</button>`;
   if (pointer) openPopoverAt(pointer.clientX, pointer.clientY, menu, 290);
   else openPopover(fileMenu, menu, 290);
 }
@@ -2736,7 +2833,7 @@ function changesContextMenu(x, y) {
   const repo = state.app.repository;
   const files = repo.files || [];
   const hasStaged = files.some((f) => f.index && ![".", " "].includes(f.index));
-  const hasWorking = files.some((f) => f.worktree && ![".", " "].includes(f.worktree));
+  const hasWorking = files.some((f) => isWorktreeChanged(f) && !pinnedFilePath(f));
   openPopoverAt(x, y,
     `<button class="popover-item" data-bulk-action="stage-all" ${hasWorking ? "" : "disabled"}>Stage All Changes</button><button class="popover-item" data-bulk-action="unstage-all" ${hasStaged ? "" : "disabled"}>Unstage All Changes</button><div class="popover-divider"></div><button class="popover-item" data-bulk-action="stash-all" ${files.length ? "" : "disabled"}>Stash All Changes…</button><button class="popover-item" data-bulk-action="discard-all" ${files.length ? "" : "disabled"}>Discard All Changes…</button>`,
     260,
@@ -2773,7 +2870,7 @@ function branchPopover(anchor) {
     remotes = repo.branches.filter((b) => b.remote);
   openPopover(
     anchor,
-    `<div class="popover-search"><input id="branchFilter" placeholder="Filter branches"></div><div id="branchItems"><div class="popover-section">Local branches</div>${locals.map(branchItem).join("")}<div class="popover-section">Remote branches</div>${remotes.map(branchItem).join("")}</div><div class="popover-divider"></div><button class="popover-item" data-command="new-branch">New branch…</button><button class="popover-item" data-command="branches">Manage branches…</button>`,
+    `<div class="popover-search"><input id="branchFilter" placeholder="Filter branches"></div><div id="branchItems"><div class="popover-section">Local branches</div>${locals.map(branchItem).join("")}<div class="popover-section">Remote branches</div>${remotes.map(branchItem).join("")}</div><div class="popover-divider"></div><button class="popover-item" data-command="new-branch">New branch…</button><button class="popover-item" data-command="compare">Compare branches…</button><button class="popover-item" data-command="branches">Manage branches…</button>`,
     370,
   );
   setTimeout(() => $("#branchFilter")?.focus(), 0);
@@ -2787,6 +2884,7 @@ function applicationMenu(anchor, type) {
   const menus = {
     file: [
       ["new-window", "New Window", ""],
+      ["relaunch", "Relaunch GitDesk", ""],
       ["-"],
       ["create-repository", "New repository…", "Ctrl+N"],
       ["open-repository", "Open repository…", "Ctrl+O"],
@@ -2851,6 +2949,7 @@ function applicationMenu(anchor, type) {
   const items = menus[type] || menus.repository;
   const independent = new Set([
     "new-window",
+    "relaunch",
     "create-repository",
     "open-repository",
     "clone-repository",
@@ -3308,6 +3407,15 @@ const commands = {
     if (!window.open("/new-window", "_blank", "popup=yes,width=1440,height=900,resizable=yes")) {
       toast("Unable to open a new window", "Allow pop-up windows for GitDesk and try again.", "error");
     }
+  },
+  relaunch: () => {
+    if (state.busy) {
+      toast("GitDesk is busy", "Wait for the current operation to finish before relaunching.", "error");
+      return;
+    }
+    const native = window.webkit?.messageHandlers?.gitdesk;
+    if (native) native.postMessage("relaunch");
+    else window.location.reload();
   },
   "open-repository": () => dialogs.openRepository(),
   "clone-repository": () => dialogs.cloneRepository(),
@@ -3786,7 +3894,7 @@ document.addEventListener("click", async (event) => {
   if (bulkStageToggle) {
     event.preventDefault();
     event.stopPropagation();
-    const files = visibleChangedFiles();
+    const files = visibleChangedFiles().filter((file) => !pinnedFilePath(file));
     if (!files.length) return;
     const stageState = bulkStageState(files);
     const action = stageState === "full" ? "unstage" : "stage";
@@ -3854,6 +3962,11 @@ document.addEventListener("click", async (event) => {
     $("#fileFilter").focus();
     return;
   }
+  const filePin = event.target.closest("[data-file-pin]");
+  if (filePin) {
+    await toggleFilePin(filePin.dataset.filePin, filePin);
+    return;
+  }
   const fileMenu = event.target.closest("[data-file-menu]");
   if (fileMenu) {
     openFileActions(fileMenu);
@@ -3868,6 +3981,10 @@ document.addEventListener("click", async (event) => {
   if (fileAction) {
     closePopover();
     const { fileAction: name, path } = fileAction.dataset;
+    if (name === "pin") {
+      await toggleFilePin(path);
+      return;
+    }
     if (name === "patch") {
       state.selectedFile = { path };
       loadDiff(state.selectedFile).then(() => dialogs.patchEditor());

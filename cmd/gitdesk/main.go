@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"time"
 
 	"gitdesk/internal/app"
@@ -24,14 +25,33 @@ func main() {
 	}
 	fmt.Println("GitDesk local UI:", url)
 
-	if err := webview.Run("GitDesk", url, 1440, 900); err != nil {
+	relaunch, err := webview.Run("GitDesk", url, 1440, 900)
+	if err != nil {
 		logger.Printf("window closed with error: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+	ctx := context.Background()
+	if !relaunch {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+	}
 	if err := application.Shutdown(ctx); err != nil {
 		logger.Printf("shutdown: %v", err)
 	}
+	if relaunch {
+		if err := relaunchApplication(); err != nil {
+			logger.Fatalf("relaunch: %v", err)
+		}
+	}
 }
 
+func relaunchApplication() error {
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(executable, os.Args[1:]...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Start()
+}

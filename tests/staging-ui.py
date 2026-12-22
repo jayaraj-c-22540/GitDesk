@@ -169,7 +169,7 @@ def wait_for_scope(page: Page, scope: str) -> None:
     button = page.locator("#cycleFileScope")
     if button.get_attribute("data-scope") == scope:
         return
-    for _ in range(3):
+    for _ in range(4):
         previous = button.get_attribute("data-scope")
         button.click()
         page.wait_for_function(

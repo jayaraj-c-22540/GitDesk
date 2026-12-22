@@ -335,7 +335,48 @@ button:not(:disabled):active,
 .repository-selector { flex: 0 1 300px; }
 .branch-selector { flex: 0 1 250px; }
 .worktree-selector { flex: 0 1 190px; }
-.sync-button { flex: 0 1 250px; }
+.sync-button {
+  --sync-fill-duration: 150ms;
+  position: relative;
+  flex: 0 1 250px;
+  overflow: hidden;
+}
+
+.sync-progress {
+  display: none;
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  overflow: hidden;
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+
+.sync-button[data-sync-progress] .sync-progress {
+  display: block;
+}
+
+.sync-progress::after {
+  content: "";
+  display: block;
+  width: var(--sync-progress, 0%);
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--sync-fill-duration) var(--motion-ease);
+}
+
+.sync-button[data-sync-progress="indeterminate"] .sync-progress::after {
+  width: 25%;
+  animation: gitdesk-progress 1.15s ease-in-out infinite;
+}
+
+.sync-button[aria-busy="true"] > .selector-icon {
+  animation: gitdesk-sync-spin 1s linear infinite;
+}
+
+@keyframes gitdesk-sync-spin {
+  to { transform: rotate(360deg); }
+}
 
 .repository-bar .selector:hover:not(:disabled),
 .selector[aria-expanded="true"] {
@@ -452,8 +493,7 @@ button:not(:disabled):active,
   font-size: 10px;
 }
 
-.compare-strip,
-.history-compare-strip {
+.history-branch-context {
   margin: 8px 12px;
   width: calc(100% - 24px);
   padding-inline: 8px;
@@ -498,6 +538,7 @@ button:not(:disabled):active,
   border-radius: 8px;
 }
 
+.changes-panel > .file-search { margin-block-start: 8px; }
 .file-search input { font-size: 11px; }
 .file-toolbar {
   display: flex;
@@ -525,6 +566,21 @@ button:not(:disabled):active,
 
 #cycleFileScope[data-scope="unstaged"] {
   color: var(--yellow);
+}
+
+#cycleFileScope[data-scope="kept"],
+.file-pin[aria-pressed="true"] {
+  color: var(--green);
+}
+
+.file-pin[aria-pressed="false"]:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.file-row:hover .file-pin[aria-pressed="false"] {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .bulk-stage-toggle.check-row {

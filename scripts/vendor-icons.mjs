@@ -18,7 +18,7 @@ const names = [
   "columns-2", "rows-3", "wrap-text", "terminal", "code", "copy", "undo",
   "trash", "archive", "alert-triangle", "info", "check-circle", "x-circle",
   "eye", "eye-off", "link", "maximize", "filter", "list-tree", "pointer",
-  "square-check", "square", "loader",
+  "square-check", "square", "loader", "pin",
 ];
 const aliases = {
   repository: "book-marked",

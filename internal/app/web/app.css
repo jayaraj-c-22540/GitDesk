@@ -610,51 +610,6 @@ select:focus-visible {
   color: inherit;
   background: transparent;
 }
-.compare-strip {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: calc(100% - 12px);
-  margin: 6px;
-  padding: 0 8px;
-  color: var(--muted);
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  text-align: left;
-}
-.compare-strip:hover {
-  color: var(--text);
-  background: var(--panel-3);
-}
-.compare-strip .chevron {
-  margin-left: auto;
-}
-.compare-icon {
-  position: relative;
-  width: 14px;
-  height: 14px;
-  border-left: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  border-radius: 0 0 0 5px;
-}
-.compare-icon::before,
-.compare-icon::after {
-  content: "";
-  position: absolute;
-  width: 4px;
-  height: 4px;
-  border: 1.5px solid currentColor;
-  border-radius: 50%;
-}
-.compare-icon::before {
-  left: -3px;
-  top: -2px;
-}
-.compare-icon::after {
-  right: -3px;
-  bottom: -3px;
-}
 .file-toolbar {
   display: flex;
   align-items: center;
@@ -1910,7 +1865,6 @@ body { font-size: 15px; }
 .sidebar { grid-template-rows: 46px minmax(0, 1fr); }
 .tab { font-size: 14px; }
 .tab b { min-width: 21px; height: 20px; font-size: 11px; }
-.compare-strip { min-height: 38px; margin: 8px; padding: 0 11px; }
 .file-toolbar { min-height: 40px; padding: 0 12px; }
 .file-row { min-height: 50px; grid-template-columns: 27px minmax(0, 1fr) auto; padding: 6px 11px; }
 .file-path strong { font-size: 13.5px; }
@@ -2413,9 +2367,11 @@ select {
   border-radius: 5px;
 }
 
-.compare-strip,
-.history-compare-strip {
-  min-height: 38px;
+.history-branch-context {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 48px;
   width: calc(100% - 16px);
   margin: 8px;
   padding: 0 10px;
@@ -2423,35 +2379,28 @@ select {
   background: var(--panel-2);
   border: 1px solid var(--line);
   border-radius: 7px;
-}
-
-.history-compare-strip {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 48px;
   text-align: left;
 }
 
-.history-compare-strip > span:nth-child(2) {
+.history-branch-context > span:nth-child(2) {
   min-width: 0;
   flex: 1;
 }
 
-.history-compare-strip strong,
-.history-compare-strip small {
+.history-branch-context strong,
+.history-branch-context small {
   display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.history-compare-strip strong {
+.history-branch-context strong {
   color: var(--text);
   font-size: 11px;
 }
 
-.history-compare-strip small {
+.history-branch-context small {
   margin-top: 2px;
   color: var(--subtle);
   font-size: 8.5px;
@@ -3912,9 +3861,7 @@ body.is-resizing {
   color: var(--muted);
 }
 
-.selector .chevron .icon,
-.compare-strip .chevron .icon,
-.history-compare-strip .chevron .icon {
+.selector .chevron .icon {
   width: 14px;
   height: 14px;
 }
@@ -3967,8 +3914,6 @@ body.is-resizing {
 }
 
 .welcome-capabilities span,
-.compare-strip,
-.history-compare-strip,
 .line-stage-copy,
 .status-repository,
 .status-bar button {
@@ -4587,7 +4532,7 @@ input[type="checkbox"]:disabled {
 
 /* Interactive controls */
 button, .selector, .tab, .drawer-tab, .file-row, .history-item, .commit-file,
-.tool-card, .recent-item, .compare-strip, .list-box-row, .notice,
+.tool-card, .recent-item, .list-box-row, .notice,
 .branch-stash-banner, .history-ref, .badge {
   transition:
     color var(--motion-fast) var(--motion-ease),

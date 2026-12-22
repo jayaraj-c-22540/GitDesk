@@ -183,6 +183,13 @@ async function verifyNewWindow(repo) {
   } finally {
     await second.close();
   }
+
+  await page.locator('[data-menu="file"]').click();
+  const relaunch = page.locator('#popover [data-command="relaunch"]');
+  assert(await relaunch.isEnabled());
+  await Promise.all([page.waitForEvent("load"), relaunch.click()]);
+  await page.locator("#mainView").waitFor();
+  assert.equal(await page.locator("#repositoryName").textContent(), path.basename(repo));
 }
 
 async function verifyRepositoryManager(repo, remote) {
@@ -255,6 +262,77 @@ async function verifyRepositoryManager(repo, remote) {
   assert.equal(git(destination, "branch", "--show-current"), "main");
   assert.equal(git(repo, "branch", "--show-current"), "main");
   assert.deepEqual(errors, []);
+}
+
+async function verifyPinnedChanges() {
+  const repo = fixture("pinned changes");
+  const local = "settings[local].txt";
+  const code = "file with spaces.txt";
+  write(repo, local, "shared settings\n");
+  git(repo, "add", "--", `:(literal)${local}`);
+  git(repo, "commit", "-m", "Add settings fixture");
+  git(repo, "branch", "other");
+  git(repo, "switch", "-c", "conflicting");
+  write(repo, local, "branch settings\n");
+  git(repo, "commit", "-am", "Change settings on destination");
+  git(repo, "switch", "main");
+  write(repo, local, "my settings\n");
+  write(repo, code, "code edit\n");
+  await open(repo);
+
+  const pin = row(local).locator("[data-file-pin]");
+  await page.locator("#repositoryName").hover();
+  assert.equal(await pin.evaluate((button) => getComputedStyle(button).opacity), "0");
+  await row(local).hover();
+  await pin.click();
+  await ready();
+  await page.locator("#repositoryName").hover();
+  assert.equal(await pin.getAttribute("aria-pressed"), "true");
+  assert.equal(await pin.evaluate((button) => getComputedStyle(button).opacity), "1");
+
+  await page.reload();
+  await row(local).waitFor();
+  assert.equal(await pin.getAttribute("aria-pressed"), "true");
+  const filter = page.locator("#cycleFileScope");
+  for (const scope of ["staged", "unstaged", "kept"]) {
+    await filter.click();
+    await page.locator(`#cycleFileScope[data-scope="${scope}"]`).waitFor();
+  }
+  assert.equal(await page.locator(".file-row").count(), 1);
+  assert(await row(local).isVisible());
+  await filter.click();
+  await page.locator('#cycleFileScope[data-scope="all"]').waitFor();
+  await page.locator("#toggleAll").click();
+  await ready();
+  assert.equal(git(repo, "diff", "--cached", "--name-only"), code);
+
+  await action("stage", { paths: [`:(literal)${local}`] });
+  const stagedPin = await request("/api/action", { name: "branch-switch", ref: "other", mode: "leave" });
+  assert.match(stagedPin.error, /unstage pinned file/);
+  assert.equal(git(repo, "stash", "list"), "");
+  await action("unstage", { paths: [`:(literal)${local}`] });
+  await action("branch-switch", { ref: "conflicting", mode: "leave" }, false);
+  assert.equal(git(repo, "branch", "--show-current"), "main");
+  assert.equal(git(repo, "stash", "list"), "");
+  assert.equal(git(repo, "diff", "--cached", "--name-only"), code);
+  assert.equal(fs.readFileSync(path.join(repo, local), "utf8"), "my settings\n");
+
+  await page.locator('[data-command="branch-picker"]').click();
+  await page.locator('[data-switch-branch="other"]').click();
+  await page.locator("#leaveBranchChanges").click();
+  await ready();
+  await page.locator("#modalLayer").waitFor({ state: "hidden" });
+  assert.equal(git(repo, "branch", "--show-current"), "other");
+  assert.equal(git(repo, "stash", "show", "--name-only"), code);
+  assert.equal(fs.readFileSync(path.join(repo, local), "utf8"), "my settings\n");
+
+  await action("branch-switch", { ref: "main", mode: "leave" });
+  assert.equal(git(repo, "stash", "list").split("\n").length, 1);
+  await refresh();
+  await row(local).locator(".file-path").click({ button: "right" });
+  await page.locator("#popover").getByText("Stop keeping across branch switches").click();
+  await ready();
+  assert.equal(await pin.getAttribute("aria-pressed"), "false");
 }
 
 async function verifyBranchStashList(repo) {
@@ -994,6 +1072,11 @@ async function verifyDiffContext() {
   lines[23] = "second edit";
   write(repo, name, lines.join("\n") + "\n");
   await open(repo);
+  await page.locator('[data-command="branch-picker"]').click();
+  await page.locator('#popover [data-command="compare"]').click();
+  await page.getByRole("heading", { name: "Open branch review" }).waitFor();
+  assert.equal(await page.locator('#modalBody [name="head"]').inputValue(), "context");
+  await page.keyboard.press("Escape");
   await page.locator("#unifiedMode").click();
   await file(name);
 
@@ -1279,6 +1362,73 @@ async function delayedLoading(pattern, start, target, label, { failure = false, 
   }
 }
 
+async function verifySyncButtonProgress(repo) {
+  await open(repo);
+  const sync = page.locator("#syncButton");
+  const icon = sync.locator(".selector-icon");
+  const actionPattern = "**/api/action";
+  const progressPattern = "**/api/progress?id=*";
+  let progress = "Connecting to remote";
+  await page.route(progressPattern, (route) => route.fulfill({
+    json: { ok: true, data: { message: progress } },
+  }));
+
+  async function checkOperation(fail) {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const handle = async (route) => {
+      await gate;
+      if (fail) {
+        await route.fulfill({ status: 500, json: { ok: false, error: "Test fetch failed" } });
+      } else {
+        await route.continue();
+      }
+    };
+    await page.route(actionPattern, handle);
+    try {
+      progress = "Connecting to remote";
+      await sync.click();
+      await page.locator('#syncButton[data-sync-progress="indeterminate"]').waitFor();
+      assert(await sync.isDisabled());
+      assert.equal(await icon.evaluate((node) => getComputedStyle(node).animationName), "gitdesk-sync-spin");
+
+      progress = "Receiving objects: 42% (42/100)";
+      await page.locator('#syncButton[data-sync-progress="determinate"]').waitFor();
+      const readProgress = () => sync.evaluate((node) => parseFloat(node.style.getPropertyValue("--sync-progress")));
+      const first = await readProgress();
+      assert(first > 0 && first < 100);
+      progress = "Resolving deltas: 100% (10/10), done.";
+      await page.waitForFunction((first) =>
+        parseFloat(document.querySelector("#syncButton").style.getPropertyValue("--sync-progress")) > first,
+      first);
+      assert(await readProgress() < 100);
+      release();
+
+      if (fail) {
+        await page.locator("#toastStack .error").getByText("Test fetch failed").waitFor();
+        assert.equal(await sync.getAttribute("data-sync-progress"), null);
+      } else {
+        await page.locator('#syncButton[data-sync-progress="complete"]').waitFor();
+        assert.equal(await readProgress(), 100);
+      }
+      assert.equal(await icon.evaluate((node) => getComputedStyle(node).animationName), "none");
+      await sync.locator(".sync-progress").waitFor({ state: "hidden" });
+      await ready();
+      assert(await sync.isEnabled());
+    } finally {
+      release();
+      await page.unroute(actionPattern, handle);
+    }
+  }
+
+  try {
+    await checkOperation(false);
+    await checkOperation(true);
+  } finally {
+    await page.unroute(progressPattern);
+  }
+}
+
 async function verifyLoadingProgress() {
   const repo = fixture("loading feedback");
   write(repo, "second.txt", "second base\n");
@@ -1400,7 +1550,11 @@ async function main() {
   git(repo, "remote", "add", "origin", remote);
   git(repo, "push", "-u", "origin", "main");
   if (process.argv.includes("--new-window-only")) {
-    await check("File menu opens a separate workspace window", () => verifyNewWindow(repo));
+    await check("File menu opens a separate workspace and supports relaunch", () => verifyNewWindow(repo));
+    return;
+  }
+  if (process.argv.includes("--pinned-changes-only")) {
+    await check("Pin changes, filter them, and keep them across branch switches", verifyPinnedChanges);
     return;
   }
   if (process.argv.includes("--branch-stashes-only")) {
@@ -1467,6 +1621,10 @@ async function main() {
     await check("Native WebKitGTK scrolling and complete checkbox review", verifyNativeDiff, "Native WebKitGTK + Git index");
     return;
   }
+  if (process.argv.includes("--sync-progress-only")) {
+    await check("Sync button shows activity, progress, and completion", () => verifySyncButtonProgress(repo));
+    return;
+  }
   if (process.argv.includes("--loading-only")) {
     await check("Visible progress for delayed requests with safe cleanup", verifyLoadingProgress);
     return;
@@ -1489,7 +1647,7 @@ async function main() {
     await page.locator('#popover [data-command="about"]').click();
     await submit();
   });
-  await check("File menu opens a separate workspace window", () => verifyNewWindow(repo));
+  await check("File menu opens a separate workspace and supports relaunch", () => verifyNewWindow(repo));
   await check("Open repository through dialog", () => open(repo));
   await check("Invalid repository keeps its correction dialog open", async () => {
     await command("open-repository");
@@ -1565,12 +1723,12 @@ async function main() {
     await refresh();
     assert.equal(await row("file with spaces.txt").getAttribute("data-stage-state"), "partial");
     const scopeButton = page.locator("#cycleFileScope");
-    for (const [scope, label] of [["staged", "staged"], ["unstaged", "working"], ["all", "all"]]) {
+    for (const [scope, label] of [["staged", "staged"], ["unstaged", "working"], ["kept", "kept"], ["all", "all"]]) {
       await scopeButton.click();
       await page.locator("#toastStack").getByText(`Showing ${label} changes`, { exact: true }).waitFor();
       assert.equal(await scopeButton.getAttribute("data-scope"), scope);
-      assert(await row("file with spaces.txt").isVisible());
-      assert.equal(await row("untracked.txt").isVisible(), scope !== "staged");
+      assert.equal(await row("file with spaces.txt").isVisible(), scope !== "kept");
+      assert.equal(await row("untracked.txt").isVisible(), !["staged", "kept"].includes(scope));
     }
     await page.locator("#fileFilter").fill("spaces");
     assert.equal(await page.locator(".file-row").count(), 1);
@@ -2238,6 +2396,8 @@ async function main() {
   await check("Missing Git LFS reports a visible operation failure", async () => {
     await action("lfs-pull", {}, false);
   }, "API (missing-dependency path)");
+  await check("Sync button shows activity, progress, and completion", () => verifySyncButtonProgress(repo));
+  await check("Pin changes, filter them, and keep them across branch switches", verifyPinnedChanges);
   await check("No uncaught browser errors", async () => assert.deepEqual(errors, []));
 }
 main().catch((error) => {

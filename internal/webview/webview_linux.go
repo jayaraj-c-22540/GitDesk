@@ -8,6 +8,11 @@ package webview
 #include <webkit2/webkit2.h>
 #include <stdlib.h>
 
+typedef struct {
+	unsigned int window_count;
+	gboolean relaunch;
+} GitDeskRun;
+
 static void send_directory_to_page(WebKitWebView *view, const char *path) {
 	char *escaped = g_uri_escape_string(path ? path : "", NULL, TRUE);
 	char *script = g_strdup_printf("window.gitdeskNativeDirectory(decodeURIComponent('%s'))", escaped);
@@ -34,6 +39,10 @@ static void on_native_message(WebKitUserContentManager *manager, WebKitJavascrip
 			send_directory_to_page(view, "");
 		}
 		g_object_unref(dialog);
+	} else if (g_strcmp0(message, "relaunch") == 0) {
+		GitDeskRun *run = g_object_get_data(G_OBJECT(view), "gitdesk-run");
+		run->relaunch = TRUE;
+		gtk_main_quit();
 	}
 	g_free(message);
 }
@@ -66,18 +75,19 @@ static gboolean close_popup_window(WebKitWebView *view, gpointer data) {
 
 static void on_window_destroy(GtkWidget *window, gpointer data) {
 	(void)window;
-	unsigned int *window_count = data;
-	if (--(*window_count) == 0) gtk_main_quit();
+	GitDeskRun *run = data;
+	if (--run->window_count == 0) gtk_main_quit();
 }
 
 static WebKitWebView *create_popup_web_view(WebKitWebView *source, WebKitNavigationAction *action, gpointer data) {
 	(void)action;
-	unsigned int *window_count = data;
+	GitDeskRun *run = data;
 	GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	WebKitUserContentManager *manager = webkit_user_content_manager_new();
 	webkit_user_content_manager_register_script_message_handler(manager, "gitdesk");
 	WebKitWebView *view = g_object_new(WEBKIT_TYPE_WEB_VIEW,
 		"related-view", source, "user-content-manager", manager, NULL);
+	g_object_set_data(G_OBJECT(view), "gitdesk-run", run);
 	g_signal_connect(manager, "script-message-received::gitdesk", G_CALLBACK(on_native_message), view);
 	g_object_unref(manager);
 	configure_web_view(view);
@@ -85,9 +95,9 @@ static WebKitWebView *create_popup_web_view(WebKitWebView *source, WebKitNavigat
 	gtk_window_set_default_size(GTK_WINDOW(window), 1480, 900);
 	gtk_window_set_position(GTK_WINDOW(window), GTK_WIN_POS_CENTER);
 	gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
-	++(*window_count);
-	g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), window_count);
-	g_signal_connect(view, "create", G_CALLBACK(create_popup_web_view), window_count);
+	++run->window_count;
+	g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), run);
+	g_signal_connect(view, "create", G_CALLBACK(create_popup_web_view), run);
 	g_signal_connect(view, "ready-to-show", G_CALLBACK(show_popup_window), window);
 	g_signal_connect(view, "close", G_CALLBACK(close_popup_window), window);
 	g_signal_connect(view, "notify::title", G_CALLBACK(update_window_title), window);
@@ -101,10 +111,11 @@ static int run_gitdesk(const char *title, const char *url, int width, int height
 	GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	GtkWidget *view_widget = webkit_web_view_new_with_user_content_manager(manager);
 	WebKitWebView *view = WEBKIT_WEB_VIEW(view_widget);
+	GitDeskRun run = {1, FALSE};
+	g_object_set_data(G_OBJECT(view), "gitdesk-run", &run);
 	g_signal_connect(manager, "script-message-received::gitdesk", G_CALLBACK(on_native_message), view);
-	unsigned int window_count = 1;
-	g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), &window_count);
-	g_signal_connect(view, "create", G_CALLBACK(create_popup_web_view), &window_count);
+	g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), &run);
+	g_signal_connect(view, "create", G_CALLBACK(create_popup_web_view), &run);
 	g_signal_connect(view, "notify::title", G_CALLBACK(update_window_title), window);
 	gtk_window_set_title(GTK_WINDOW(window), title);
 	gtk_window_set_default_size(GTK_WINDOW(window), width, height);
@@ -116,7 +127,7 @@ static int run_gitdesk(const char *title, const char *url, int width, int height
 	gtk_widget_show_all(window);
 	gtk_main();
 	g_object_unref(manager);
-	return 0;
+	return run.relaunch ? 1 : 0;
 }
 */
 import "C"
@@ -126,13 +137,17 @@ import (
 	"unsafe"
 )
 
-func Run(title, url string, width, height int) error {
+func Run(title, url string, width, height int) (relaunch bool, err error) {
 	cTitle := C.CString(title)
 	cURL := C.CString(url)
 	defer C.free(unsafe.Pointer(cTitle))
 	defer C.free(unsafe.Pointer(cURL))
-	if code := int(C.run_gitdesk(cTitle, cURL, C.int(width), C.int(height))); code != 0 {
-		return errors.New("unable to initialize GTK/WebKitGTK; verify DISPLAY and WebKitGTK installation")
+	switch C.run_gitdesk(cTitle, cURL, C.int(width), C.int(height)) {
+	case 0:
+		return false, nil
+	case 1:
+		return true, nil
+	default:
+		return false, errors.New("unable to initialize GTK/WebKitGTK; verify DISPLAY and WebKitGTK installation")
 	}
-	return nil
 }

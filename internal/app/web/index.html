@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <link rel="icon" href="data:," />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="gitdesk-token" content="__GITDESK_TOKEN__" />
     <title>GitDesk</title>
@@ -96,6 +97,7 @@
           <span class="sync-summary hidden" id="syncSummary">
             <span id="behindCount"></span><span id="aheadCount"></span>
           </span>
+          <span class="sync-progress" aria-hidden="true"></span>
         </button>
         <div class="repository-actions">
           <button
@@ -211,10 +213,6 @@
                 <button type="button" class="secondary-button" id="viewBranchStashButton"
                   aria-label="View stashes for this branch" aria-controls="branchStashPanel">View</button>
               </div>
-              <button class="compare-strip" data-command="compare">
-                <span>Compare branches</span>
-                <span class="chevron"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-right"></use></svg></span>
-              </button>
               <div class="changes-overview hidden" id="changesOverview">
                 <button type="button" class="overview-chip conflict" id="overviewConflictChip" aria-pressed="false" aria-controls="fileList"><b id="overviewConflicts">0</b><span>Conflicts</span></button>
               </div>
@@ -317,11 +315,10 @@
                   <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-refresh-cw"></use></svg>
                 </button>
               </div>
-              <button class="history-compare-strip" data-command="compare">
+              <div class="history-branch-context">
                 <svg class="icon selector-icon" aria-hidden="true"><use href="/assets/icons.svg#icon-git-branch"></use></svg>
                 <span><strong id="historyBranchLabel">Current branch</strong><small>Shift-click for a range</small></span>
-                <span class="chevron"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-right"></use></svg></span>
-              </button>
+              </div>
               <div class="history-list" id="historyList"></div>
               <button class="load-more" id="historyMore">
                 Load older commits

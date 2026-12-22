@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -715,18 +716,19 @@ func (r Runner) UndoCommit() (string, error) {
 
 // SwitchBranch switches to target using an explicit dirty-tree policy.
 // "bring" leaves the working tree in place so Git carries compatible changes
-// to the destination branch. "leave" saves all tracked, staged and untracked
-// changes in a GitDesk-managed stash for the branch being left. Managed stashes
-// are intentionally never restored automatically; the UI previews them first.
-func (r Runner) SwitchBranch(target string, remote bool, mode string) (string, error) {
+// to the destination branch. "leave" saves the changes outside the pinned
+// paths in a GitDesk-managed stash for the branch being left.
+func (r Runner) SwitchBranch(target string, remote bool, mode string, pinned ...string) (string, error) {
 	current, err := r.Run("symbolic-ref", "--quiet", "--short", "HEAD")
 	detached := err != nil
 	current = strings.TrimSpace(current)
-	dirty, err := r.Run("status", "--porcelain", "--untracked-files=all")
+	status, err := r.Run("status", "--porcelain=v2", "-z", "--untracked-files=all")
 	if err != nil {
 		return "", err
 	}
-	hasChanges := strings.TrimSpace(dirty) != ""
+	state := emptyRepositoryState(r.Dir)
+	parseStatus(status, &state)
+	hasChanges := len(state.Files) != 0
 	if hasChanges && mode != "bring" && mode != "leave" {
 		return "", errors.New("choose whether to bring your uncommitted changes or leave them on this branch")
 	}
@@ -734,12 +736,24 @@ func (r Runner) SwitchBranch(target string, remote bool, mode string) (string, e
 		return "", errors.New("cannot leave changes on a detached HEAD; bring them or stash them manually")
 	}
 
-	stashed := false
+	var savedStash string
 	if hasChanges && mode == "leave" {
-		if _, err := r.saveBranchStash(current); err != nil {
-			return "", fmt.Errorf("save changes for %s: %w", current, err)
+		kept, remaining := partitionPinnedChanges(state.Files, pinned)
+		if remaining {
+			// Git includes the entire index in a stash even when paths are excluded.
+			for _, file := range kept {
+				if file.Index != "" && file.Index != "." && file.Index != " " && file.Index != "?" {
+					return "", fmt.Errorf("unstage pinned file %q before leaving other changes on this branch", file.Path)
+				}
+			}
+			previous, _ := r.Run("rev-parse", "--verify", "refs/stash")
+			if _, err := r.saveBranchStash(current, excludedChangePaths(kept)...); err != nil {
+				return "", fmt.Errorf("save changes for %s: %w", current, err)
+			}
+			if latest, err := r.Run("rev-parse", "--verify", "refs/stash"); err == nil && latest != previous {
+				savedStash = latest
+			}
 		}
-		stashed = true
 	}
 
 	args := []string{"switch", target}
@@ -748,11 +762,14 @@ func (r Runner) SwitchBranch(target string, remote bool, mode string) (string, e
 	}
 	out, err := r.Run(args...)
 	if err != nil {
-		if stashed {
-			// The freshly-created stash is at stash@{0}. Restore it with --index
-			// because the branch switch failed and the user must get the exact
-			// staged/unstaged state back on the original branch.
-			_, _ = r.Run("stash", "pop", "--index", "stash@{0}")
+		if savedStash != "" {
+			latest, lookupErr := r.Run("rev-parse", "--verify", "refs/stash")
+			if lookupErr != nil || latest != savedStash {
+				return "", fmt.Errorf("%w\nYour other changes are still saved in the branch stash", err)
+			}
+			if _, restoreErr := r.Run("stash", "pop", "--index", "stash@{0}"); restoreErr != nil {
+				return "", fmt.Errorf("%w\nYour other changes are still saved in the branch stash: %v", err, restoreErr)
+			}
 		}
 		return "", err
 	}
@@ -768,8 +785,50 @@ func (r Runner) SaveCurrentBranchStash() (string, error) {
 	return r.saveBranchStash(strings.TrimSpace(branch))
 }
 
-func (r Runner) saveBranchStash(branch string) (string, error) {
-	return r.Run("stash", "push", "--include-untracked", "-m", autoStashPrefix+branch)
+func (r Runner) saveBranchStash(branch string, exclusions ...string) (string, error) {
+	args := []string{"stash", "push", "--include-untracked", "-m", autoStashPrefix + branch}
+	if len(exclusions) != 0 {
+		args = append(append(args, "--", "."), exclusions...)
+	}
+	return r.Run(args...)
+}
+
+// StageAllUnpinned stages all changes outside the pinned files and their rename partners.
+func (r Runner) StageAllUnpinned(pinned []string) (string, error) {
+	if len(pinned) == 0 {
+		return r.Run("add", "--all")
+	}
+	state, err := r.WorkingTreeState()
+	if err != nil {
+		return "", err
+	}
+	kept, remaining := partitionPinnedChanges(state.Files, pinned)
+	if !remaining {
+		return "", nil
+	}
+	return r.Run(append([]string{"add", "--all", "--", "."}, excludedChangePaths(kept)...)...)
+}
+
+func partitionPinnedChanges(files []FileStatus, pinned []string) (kept []FileStatus, remaining bool) {
+	for _, file := range files {
+		if slices.Contains(pinned, file.Path) || slices.Contains(pinned, file.OldPath) {
+			kept = append(kept, file)
+		} else {
+			remaining = true
+		}
+	}
+	return kept, remaining
+}
+
+func excludedChangePaths(files []FileStatus) []string {
+	var exclusions []string
+	for _, file := range files {
+		exclusions = append(exclusions, ":(top,exclude,literal)"+file.Path)
+		if file.OldPath != "" {
+			exclusions = append(exclusions, ":(top,exclude,literal)"+file.OldPath)
+		}
+	}
+	return exclusions
 }
 
 // ManagedBranchStash verifies that ref is a GitDesk branch stash for the
