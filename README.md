@@ -88,7 +88,8 @@ When switching away from a branch with uncommitted work, GitDesk asks whether to
 
 - Treats an upstream relationship with both local-only and remote-only commits as **diverged** instead of automatically pulling.
 - **Resolve divergence** shows separate lists of local-only and upstream-only
-  commits, with merge, rebase, and force-push choices.
+  commits, with choice cards for merge, rebase, and force push. When available,
+  **Force push with lease** is preselected but still requires separate review and confirmation.
 - **Force push with lease** shows the exact destination branch and the commits
   that would leave its history. The lease requires the reviewed remote commit.
 - **Branch review** restores the selected file and viewed markers when you reopen

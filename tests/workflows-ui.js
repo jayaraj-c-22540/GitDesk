@@ -1235,6 +1235,13 @@ async function verifyCleanChangesSidebar() {
   assert.equal(git(repo, "log", "-1", "--format=%B"), "Amended summary");
   assert.equal(git(repo, "show", `HEAD:${name}`), "amended change");
   assert.equal(await page.locator("#commitAmend").getAttribute("aria-pressed"), "false");
+
+  await page.locator('[data-tab="history"]').click();
+  await page.locator(".history-item").filter({ hasText: "Amended summary" }).click({ button: "right" });
+  const menu = page.locator("#popover");
+  await menu.getByRole("button", { name: "Revert changes in commit", exact: true }).waitFor();
+  assert.equal(await menu.getByRole("button", { name: /amend|undo|checkout|reorder/i }).count(), 0);
+  await page.keyboard.press("Escape");
 }
 
 async function verifyDiffSearch() {
@@ -1850,6 +1857,77 @@ async function verifyLoadingProgress() {
   return { repository: true, history: true, commit: true, diff: true, fetch: true, clone: true,
     failureCleanup: true, staleResponseCleanup: true, reducedMotion: true, silentBackgroundPolling: true };
 }
+async function verifyDivergenceRecovery() {
+  const force = fixture("force repository");
+  const forceRemote = path.join(root, "force.git");
+  git(root, "init", "--bare", forceRemote);
+  git(force, "remote", "add", "origin", forceRemote);
+  git(force, "push", "-u", "origin", "main");
+  write(force, "published.txt", "published\n");
+  git(force, "add", ".");
+  git(force, "commit", "-m", "published");
+  git(force, "push");
+  const published = git(force, "rev-parse", "HEAD");
+  git(force, "commit", "--amend", "-m", "rewritten");
+  for (let i = 1; i <= 50; i++) git(force, "commit", "--allow-empty", "-m", `Local commit ${i}`);
+  await open(force);
+  assert.match(await page.locator("#syncLabel").innerText(), /Resolve divergence/);
+  const sync = page.locator("#syncButton");
+  const choices = page.locator("#divergenceMode");
+  const merge = choices.getByRole("radio", { name: "Merge upstream" });
+  const rebase = choices.getByRole("radio", { name: "Rebase onto upstream" });
+  const forcePush = choices.getByRole("radio", { name: "Force push with lease" });
+  const submitButton = page.locator("#modalSubmit");
+  await sync.click();
+  await choices.waitFor();
+  assert(await forcePush.isChecked(), "force push was not selected by default");
+  assert.equal(await submitButton.innerText(), "Review force push with lease");
+  await forcePush.press("ArrowUp");
+  assert(await rebase.isChecked(), "keyboard navigation did not select Rebase");
+  assert.equal(await submitButton.innerText(), "Rebase onto upstream");
+  await choices.getByText("Keep both sets of commits", { exact: false }).click();
+  assert(await merge.isChecked(), "clicking the card description did not select Merge");
+  assert.equal(await submitButton.innerText(), "Merge upstream");
+  await forcePush.check();
+  const localList = page.locator('[data-divergence-side="local"]');
+  const remoteList = page.locator('[data-divergence-side="remote"]');
+  await localList.locator("summary").click();
+  await localList.getByRole("button", { name: "Load more commits (1 remaining)" }).click();
+  await localList.locator("li").filter({ hasText: "rewritten" }).waitFor();
+  assert.equal(await localList.locator("li").count(), 51);
+  assert(!(await localList.locator("button").isVisible()), "pagination stayed visible after the final page");
+  await remoteList.locator("summary").click();
+  await remoteList.locator("li").filter({ hasText: "published" }).waitFor();
+  assert(!(await remoteList.locator("button").isVisible()), "a single-page list showed pagination");
+  await submitButton.click();
+  await page.getByRole("heading", { name: "Replace remote branch history?" }).waitFor();
+  await page.locator('[data-divergence-side="remote"] li').filter({ hasText: "published" }).waitFor();
+  assert.match(await page.locator("#modalBody").innerText(), /refs\/heads\/main/);
+  assert.equal(git(forceRemote, "rev-parse", "main"), published, "review pushed before confirmation");
+  await page.keyboard.press("Escape");
+
+  git(force, "branch", "local-upstream", published);
+  git(force, "branch", "--set-upstream-to=local-upstream");
+  await refresh();
+  await sync.click();
+  await choices.waitFor();
+  assert.equal(await forcePush.count(), 0, "force was offered for a local upstream");
+  assert.equal(await choices.locator("input:checked").count(), 0);
+  assert(await submitButton.isDisabled());
+  await page.keyboard.press("Escape");
+  git(force, "branch", "--set-upstream-to=origin/main");
+  await refresh();
+
+  await command("push-options");
+  for (const [name, value] of Object.entries({ remote: "origin", ref: "main" })) await page.locator(`#modalBody [name="${name}"]`).fill(value);
+  await submitButton.click();
+  await submitButton.filter({ hasText: "Force push with lease" }).waitFor();
+  await submitButton.click();
+  await ready();
+  assert.equal(git(forceRemote, "rev-parse", "main"), git(force, "rev-parse", "HEAD"));
+  await action("undo-commit", {}, false);
+}
+
 async function main() {
   const launchBin = path.join(root, "launch-bin");
   fs.mkdirSync(launchBin);
@@ -1942,6 +2020,10 @@ async function main() {
   }
   if (process.argv.includes("--sync-progress-only")) {
     await check("Sync button shows activity, progress, and completion", () => verifySyncButtonProgress(repo));
+    return;
+  }
+  if (process.argv.includes("--divergence-only")) {
+    await check("Force-with-lease recovery, divergence dialog and published undo guard", verifyDivergenceRecovery);
     return;
   }
   if (process.argv.includes("--loading-only")) {
@@ -2604,41 +2686,7 @@ async function main() {
     assert.equal(await page.locator('#modalBody [name="base"]').inputValue(), "release/stable");
     await page.keyboard.press("Escape");
   });
-  await check("Force-with-lease recovery, divergence dialog and published undo guard", async () => {
-    const force = fixture("force repository");
-    const forceRemote = path.join(root, "force.git");
-    git(root, "init", "--bare", forceRemote);
-    git(force, "remote", "add", "origin", forceRemote);
-    git(force, "push", "-u", "origin", "main");
-    write(force, "published.txt", "published\n");
-    git(force, "add", ".");
-    git(force, "commit", "-m", "published");
-    git(force, "push");
-    git(force, "commit", "--amend", "-m", "rewritten");
-    await open(force);
-    assert.match(await page.locator("#syncLabel").innerText(), /Resolve divergence/);
-    await page.locator("#syncButton").click();
-    await page.locator("#divergenceMode").waitFor();
-    assert.match(await page.locator("#modalBody").innerText(), /local-only commits/i);
-    await page.locator('[data-divergence-side="local"] summary').click();
-    await page.locator('[data-divergence-side="local"] li').filter({ hasText: "rewritten" }).waitFor();
-    await page.locator('[data-divergence-side="remote"] summary').click();
-    await page.locator('[data-divergence-side="remote"] li').filter({ hasText: "published" }).waitFor();
-    await page.locator("#divergenceMode").selectOption("force");
-    await page.locator("#modalSubmit").click();
-    await page.locator("#modalSubmit").filter({ hasText: "Force push with lease" }).waitFor();
-    await page.locator('[data-divergence-side="remote"] li').filter({ hasText: "published" }).waitFor();
-    assert.match(await page.locator("#modalBody").innerText(), /refs\/heads\/main/);
-    await page.keyboard.press("Escape");
-    await command("push-options");
-    for (const [name, value] of Object.entries({ remote: "origin", ref: "main" })) await page.locator(`#modalBody [name="${name}"]`).fill(value);
-    await page.locator("#modalSubmit").click();
-    await page.locator("#modalSubmit").filter({ hasText: "Force push with lease" }).waitFor();
-    await page.locator("#modalSubmit").click();
-    await ready();
-    assert.equal(git(forceRemote, "rev-parse", "main"), git(force, "rev-parse", "HEAD"));
-    await action("undo-commit", {}, false);
-  });
+  await check("Force-with-lease recovery, divergence dialog and published undo guard", verifyDivergenceRecovery);
   await check("Rebase conflict abort and continue; cherry-pick/revert abort", async () => {
     const operations = fixture("operation repository");
     await open(operations);

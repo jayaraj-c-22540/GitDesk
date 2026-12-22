@@ -5123,3 +5123,56 @@ input[type="checkbox"] {
 .divergence-commits li {
   margin-bottom: 6px;
 }
+
+.divergence-choices {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.divergence-choices legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 650;
+}
+
+.divergence-choice {
+  --choice-accent: var(--accent);
+  --choice-selected: var(--accent-soft);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.divergence-choice[data-mode="force"] {
+  --choice-accent: var(--red);
+  --choice-selected: var(--red-soft);
+}
+
+.divergence-choice:hover {
+  background: var(--panel-2);
+}
+
+.divergence-choice:has(input:checked) {
+  border-color: var(--choice-accent);
+  background: var(--choice-selected);
+}
+
+.divergence-choice input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--choice-accent);
+}
+
+.divergence-choice small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+}

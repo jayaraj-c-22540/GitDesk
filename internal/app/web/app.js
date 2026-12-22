@@ -606,13 +606,15 @@ async function reviewForcePush(values = {}, error) {
 function divergenceCommitList(side, count, label) {
   return `<details class="divergence-commits" data-divergence-side="${side}">
     <summary>${count} ${label}</summary>
-    <ol></ol><button class="secondary-button" type="button" hidden>Load more</button>
+    <ol></ol><button class="secondary-button hidden" type="button">Load more commits</button>
     <p class="divergence-list-message" role="status"></p>
   </details>`;
 }
 
 function installDivergenceLists(preview) {
   for (const details of $$("[data-divergence-side]", $("#modalBody"))) {
+    const side = details.dataset.divergenceSide;
+    const count = side === "local" ? preview.ahead : preview.behind;
     const list = $("ol", details);
     const more = $("button", details);
     const message = $(".divergence-list-message", details);
@@ -625,7 +627,7 @@ function installDivergenceLists(preview) {
         const { repository, branch, remote, destination, localOid, remoteOid, source = "", pushRemote = "" } = preview;
         const query = new URLSearchParams({
           repository, branch, remote, destination, localOid, remoteOid, source, pushRemote,
-          side: details.dataset.divergenceSide, skip: list.children.length,
+          side, skip: list.children.length,
         });
         const result = await api(`/api/divergence?${query}`, { loading: false });
         list.insertAdjacentHTML("beforeend", result.commits.map((commit) =>
@@ -636,12 +638,12 @@ function installDivergenceLists(preview) {
           const submit = $("#modalSubmit");
           submit.disabled = false;
         }
-        more.textContent = "Load more";
-        more.hidden = !result.more;
+        if (result.more) more.textContent = `Load more commits (${count - list.children.length} remaining)`;
+        more.classList.toggle("hidden", !result.more);
         message.textContent = list.children.length ? "" : "No commits";
       } catch (error) {
         message.textContent = error.message;
-        more.hidden = false;
+        more.classList.remove("hidden");
         more.textContent = "Retry";
       } finally {
         more.disabled = false;
@@ -696,6 +698,18 @@ async function showDivergedBranchRecovery(repo) {
   try {
     const preview = await api("/api/divergence", { loading: false });
     if (preview.repository !== repo.path || state.app?.repository?.path !== repo.path) return false;
+    const choices = [
+      { mode: "merge", title: "Merge upstream", description: "Keep both sets of commits and join them with a merge commit.", submit: "Merge upstream" },
+      { mode: "rebase", title: "Rebase onto upstream", description: "Replay your local commits on top of upstream, changing their commit IDs.", submit: "Rebase onto upstream" },
+    ];
+    if (preview.canForce) {
+      choices.push({
+        mode: "force",
+        title: "Force push with lease",
+        description: "Replace the remote branch history with yours. Review which commits would leave the branch before confirming.",
+        submit: "Review force push with lease",
+      });
+    }
     showModal({
       eyebrow: "DIVERGED HISTORY",
       title: "Local and upstream histories differ",
@@ -704,18 +718,33 @@ async function showDivergedBranchRecovery(repo) {
       body: `<p><code>${html(preview.branch.replace(/^refs\/heads\//, ""))}</code> and <code>${html(preview.remote)} · ${html(preview.destination)}</code> have different histories.</p>
         ${divergenceCommitList("local", preview.ahead, "local-only commits")}
         ${divergenceCommitList("remote", preview.behind, "upstream-only commits")}
-        <form class="form-grid"><div class="field"><label for="divergenceMode">Resolution</label><select id="divergenceMode" name="mode" required>
-          <option value="">Choose an action</option>
-          <option value="merge">Merge upstream into this branch</option>
-          <option value="rebase">Rebase local commits onto upstream</option>
-          ${preview.canForce ? '<option value="force">Review force push with lease</option>' : ""}
-        </select></div></form>`,
+        <form><fieldset class="divergence-choices" id="divergenceMode"><legend>Choose a resolution</legend>
+          ${choices.map(({ mode, title, description }) => `
+            <label class="divergence-choice" data-mode="${mode}">
+              <input type="radio" name="mode" value="${mode}" required ${mode === "force" ? "checked" : ""}
+                aria-labelledby="divergence-${mode}-title" aria-describedby="divergence-${mode}-description">
+              <span>
+                <strong id="divergence-${mode}-title">${html(title)}</strong>
+                <small id="divergence-${mode}-description">${html(description)}</small>
+              </span>
+            </label>`).join("")}
+        </fieldset></form>`,
       onSubmit: ({ mode }) => {
         if (mode !== "force") return resolveReviewedDivergence(preview, mode);
         confirmDivergedForcePush(preview);
         return false;
       },
     });
+    const group = $("#divergenceMode");
+    const submit = $("#modalSubmit");
+    const updateSubmit = () => {
+      const selected = $("input:checked", group)?.value;
+      const choice = choices.find(({ mode }) => mode === selected);
+      submit.disabled = !choice;
+      submit.textContent = choice?.submit || "Continue";
+    };
+    group.addEventListener("change", updateSubmit);
+    updateSubmit();
     installDivergenceLists(preview);
     return true;
   } catch (error) {
@@ -2963,13 +2992,10 @@ function openPopoverAt(x, y, content, width = 270) {
 }
 
 function commitContextMenu(commit, x, y) {
-  const repo = state.app.repository;
-  const isHead = commit.oid === repo.head;
-  const disabled = (value) => value ? "disabled" : "";
-  const item = (action, label, off = false) =>
-    `<button class="popover-item" data-commit-action="${action}" data-ref="${html(commit.oid)}" ${disabled(off)}>${html(label)}</button>`;
+  const item = (action, label) =>
+    `<button class="popover-item" data-commit-action="${action}" data-ref="${html(commit.oid)}">${html(label)}</button>`;
   openPopoverAt(x, y,
-    `${item("amend", "Amend commit…", !isHead || !repo.canUndoCommit)}${item("undo", "Undo commit", !isHead || !repo.canUndoCommit)}${item("checkout", "Checkout commit", isHead || repo.hasChanges)}<div class="popover-divider"></div>${item("reorder", "Reorder commits…")}${item("revert", "Revert changes in commit")}<div class="popover-divider"></div>${item("create-branch", "Create branch from commit…")}${item("create-tag", "Create tag…")}${item("cherry-pick", "Cherry-pick commit…")}<div class="popover-divider"></div>${item("copy-sha", "Copy SHA")}`,
+    `${item("revert", "Revert changes in commit")}<div class="popover-divider"></div>${item("create-branch", "Create branch from commit…")}${item("create-tag", "Create tag…")}${item("cherry-pick", "Cherry-pick commit…")}<div class="popover-divider"></div>${item("copy-sha", "Copy SHA")}`,
     280,
   );
 }
@@ -3227,7 +3253,8 @@ function showModal({
       }
     }
   };
-  const initialInput = $("input:not([type=checkbox]),textarea,select", $("#modalBody"));
+  const initialInput = $('input[type="radio"]:checked', $("#modalBody")) ||
+    $("input:not([type=checkbox]),textarea,select", $("#modalBody"));
   setTimeout(() => {
     if (initialInput?.isConnected && !$("#modalLayer").contains(document.activeElement))
       initialInput.focus();
@@ -3465,14 +3492,6 @@ const dialogs = {
       body: `<form class="form-grid">${field("ref", "Commit SHA or reference", ref, { required: true })}</form>`,
       submit: "Cherry-pick",
       onSubmit: (v) => perform("cherry-pick", v, "Commit cherry-picked"),
-    });
-  },
-  amendCommit(commit) {
-    showModal({
-      title: "Amend commit",
-      body: `<div class="notice warning">Amending rewrites the latest local commit.</div><form class="form-grid">${field("message", "Commit message", commit.subject, { required: true })}</form>`,
-      submit: "Amend commit",
-      onSubmit: (v) => perform("amend-message", v, "Commit amended"),
     });
   },
   reset(ref = "") {
@@ -4408,12 +4427,7 @@ document.addEventListener("click", async (event) => {
   if (commitAction) {
     closePopover();
     const { commitAction: action, ref } = commitAction.dataset;
-    const commitData = state.history.find((c) => c.oid === ref) || { oid: ref, subject: "" };
-    if (action === "amend") dialogs.amendCommit(commitData);
-    else if (action === "undo") commands["undo-commit"]();
-    else if (action === "checkout") await perform("checkout-commit", { ref }, "Commit checked out");
-    else if (action === "reorder") commands["reorder-commits"]();
-    else if (action === "revert") await perform("revert-commit", { ref }, "Commit reverted");
+    if (action === "revert") await perform("revert-commit", { ref }, "Commit reverted");
     else if (action === "create-branch") dialogs.newBranch(ref);
     else if (action === "create-tag")
       showModal({

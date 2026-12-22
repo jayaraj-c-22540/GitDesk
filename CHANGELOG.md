@@ -14,8 +14,16 @@
 - Ease the sync spinner back to its upright position when an operation ends.
 - Wait for both the spinner and progress bar to finish before fading the sync
   button back to full brightness.
+- Show divergence resolutions as choice cards. When available, preselect
+  **Force push with lease** while still requiring separate review and confirmation.
+- Show **Load more commits** in divergence review only when another page is
+  available, with the number of commits remaining.
 
 ### Diff review and search
+
+
+
+
 
 - Highlight character-level edits in unified and side-by-side diffs.
 - Choose the number of unchanged lines around each edit, or select **Full file**
@@ -27,10 +35,14 @@
 - Open file actions by right-clicking a Changes row. The list stays sorted by
   path during staging, and the Changes and History tabs fill the sidebar width.
 - Hide changed-file search, filters, bulk actions, and the commit form when
+
+
   the working tree is clean. Keep them available when a filter matches no
   files, and keep saved stashes and Git operation banners accessible.
 - Simplify the commit form to a summary, optional description, and a single
   **Amend** toggle in place of the Options menu.
+- Remove **Amend commit…**, **Undo commit**, **Checkout commit**, and
+  **Reorder commits…** from the History right-click menu.
 
 ### Branch switching and saved work
 
