@@ -261,13 +261,9 @@
                 <div class="commit-heading">
                   <label for="commitSummary">Commit</label>
                   <span class="commit-stage-count" id="commitStageCount" aria-live="polite"
-                    >Nothing staged</span
-                  ><button
-                    type="button"
-                    class="tiny-button"
-                    data-command="commit-options"
-                  >
-                    Options
+                    >Nothing staged</span>
+                  <button type="button" class="tiny-button" id="commitAmend" aria-pressed="false" title="Amend the last commit" disabled>
+                    Amend
                   </button>
                 </div>
                 <input
@@ -281,31 +277,13 @@
                   rows="3"
                   placeholder="Description"
                 ></textarea>
-                <div id="commitOptions" class="commit-options hidden">
-                  <label
-                    ><input type="checkbox" id="commitAmend" /> Amend last
-                    commit</label
-                  >
-                  <label
-                    ><input type="checkbox" id="commitSign" /> Sign
-                    commit</label
-                  >
-                  <label
-                    ><input type="checkbox" id="commitBypass" /> Bypass
-                    hooks</label
-                  >
-                  <input
-                    id="commitCoauthors"
-                    placeholder="Co-authors: Name &lt;email&gt;, …"
-                  />
-                </div>
                 <button
                   class="commit-button"
                   id="commitButton"
                   type="submit"
                   disabled
                 >
-                  Commit to <span id="commitBranch">branch</span>
+                  <span><span id="commitActionLabel">Commit to</span> <span id="commitBranch">branch</span></span>
                 </button>
               </form>
             </div>

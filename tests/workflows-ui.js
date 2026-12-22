@@ -994,6 +994,38 @@ async function verifyInterfaceMotion() {
     delete window.qaMotion;
     delete window.qaMotionRow;
   });
+  for (const reduced of [true, false]) {
+    await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
+    const motion = await page.evaluate(() => {
+      const layer = document.querySelector("#modalLayer");
+      const panel = layer.querySelector(".modal");
+      const sampleFade = (element) => {
+        const animation = element.getAnimations().find((item) => item instanceof CSSAnimation);
+        if (!animation) return false;
+        const { duration } = animation.effect.getTiming();
+        const opacityAt = (fraction) => {
+          animation.currentTime = duration * fraction;
+          return Number(getComputedStyle(element).opacity);
+        };
+        const start = opacityAt(0);
+        const middle = opacityAt(.5);
+        const end = opacityAt(1);
+        animation.currentTime = 0;
+        return middle > Math.min(start, end) && middle < Math.max(start, end);
+      };
+      document.querySelector('.repository-actions [data-command="settings"]').click();
+      const entrance = [sampleFade(layer), sampleFade(panel)];
+      layer.querySelector('footer [data-command="close-modal"]').click();
+      const exit = [sampleFade(layer), sampleFade(panel)];
+      return { entrance, exit, hiddenImmediately: layer.classList.contains("hidden") };
+    });
+    assert.deepEqual(motion, {
+      entrance: [!reduced, !reduced],
+      exit: [!reduced, !reduced],
+      hiddenImmediately: reduced,
+    }, "Settings should animate both panel and backdrop only when motion is enabled");
+    await page.locator("#modalLayer").waitFor({ state: "hidden" });
+  }
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await command("settings");
   await page.keyboard.press("Escape");
@@ -1129,6 +1161,8 @@ async function verifyCleanChangesSidebar() {
   const search = page.locator("#fileFilter");
   const toolbar = page.locator("#changesToolbar");
   const commitForm = page.locator("#commitForm");
+  const amend = commitForm.getByRole("button", { name: "Amend", exact: true });
+  const commitButton = page.locator("#commitButton");
   await clean.waitFor();
   await page.waitForFunction(() => {
     const list = document.querySelector("#fileList");
@@ -1172,7 +1206,35 @@ async function verifyCleanChangesSidebar() {
   await commitForm.waitFor();
   assert.equal(await commitForm.locator("#commitSummary").inputValue(), "Draft summary");
   assert.equal(await commitForm.locator("#commitDescription").inputValue(), "Draft description");
-  assert(await page.locator("#commitButton").isDisabled(), "unstaged changes enabled the commit button");
+  assert(await commitButton.isDisabled(), "unstaged changes enabled the commit button");
+  assert.equal(await amend.getAttribute("aria-pressed"), "false");
+  await amend.click();
+  assert.equal(await amend.getAttribute("aria-pressed"), "true");
+  assert.match(await commitButton.innerText(), /^Amend last commit on /);
+  await amend.click();
+  assert.equal(await amend.getAttribute("aria-pressed"), "false");
+  assert.match(await commitButton.innerText(), /^Commit to /);
+  const originalHead = git(repo, "rev-parse", "HEAD");
+  await row(name).locator(".file-stage-toggle").click();
+  await commitButton.click();
+  await clean.waitFor();
+  assert.equal(git(repo, "log", "-1", "--format=%B"), "Draft summary\n\nDraft description");
+  assert.equal(git(repo, "rev-parse", "HEAD^"), originalHead);
+
+  const replacedHead = git(repo, "rev-parse", "HEAD");
+  write(repo, name, "amended change\n");
+  git(repo, "add", "--", name);
+  await refresh();
+  await commitForm.waitFor();
+  await amend.click();
+  await commitForm.locator("#commitSummary").fill("Amended summary");
+  await commitButton.click();
+  await clean.waitFor();
+  assert.notEqual(git(repo, "rev-parse", "HEAD"), replacedHead);
+  assert.equal(git(repo, "rev-parse", "HEAD^"), originalHead, "amend added a new commit instead of replacing HEAD");
+  assert.equal(git(repo, "log", "-1", "--format=%B"), "Amended summary");
+  assert.equal(git(repo, "show", `HEAD:${name}`), "amended change");
+  assert.equal(await page.locator("#commitAmend").getAttribute("aria-pressed"), "false");
 }
 
 async function verifyDiffSearch() {
@@ -1944,15 +2006,12 @@ async function main() {
     await page.locator("#toggleAll").click();
     await ready();
   });
-  await check("Commit summary, description, co-author and undo", async () => {
+  await check("Commit summary, description and undo", async () => {
     await page.locator("#commitSummary").fill("UI commit");
     await page.locator("#commitDescription").fill("UI description");
-    await page.locator('[data-command="commit-options"]').click();
-    await page.locator('#commitCoauthors').fill("QA Partner <partner@example.invalid>");
     await page.locator("#commitButton").click();
     await ready();
     assert.match(git(repo, "log", "-1", "--format=%B"), /UI commit\n\nUI description/);
-    assert.match(git(repo, "log", "-1", "--format=%B"), /Co-authored-by: QA Partner/);
     await command("undo-commit");
     await ready();
     assert.equal(git(repo, "log", "-1", "--format=%s"), "Initial commit");

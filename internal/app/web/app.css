@@ -748,8 +748,14 @@ input[type="checkbox"] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.commit-heading .tiny-button {
-  margin-left: auto;
+#commitAmend {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+#commitAmend[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 .avatar {
   display: grid;
@@ -791,17 +797,6 @@ input[type="checkbox"] {
 .commit-box textarea {
   min-height: 58px;
   max-height: 130px;
-}
-.commit-options {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
-  color: var(--muted);
-  font-size: 10px;
-}
-.commit-options input[type="text"],
-.commit-options input:not([type]) {
-  grid-column: 1 / -1;
 }
 .commit-button {
   width: 100%;
@@ -4771,6 +4766,7 @@ input, textarea, select {
 
 /* Modal */
 .modal-layer {
+  --modal-close-duration: 160ms;
   opacity: 1;
   transition: opacity var(--motion-normal) var(--motion-ease), backdrop-filter var(--motion-normal) var(--motion-ease);
 }
@@ -4786,6 +4782,21 @@ input, textarea, select {
 }
 .modal-layer.motion-closing .modal {
   animation: gitdesk-modal-out 135ms var(--motion-exit) both;
+}
+.modal-layer:has(#settingsForm) {
+  --modal-close-duration: 220ms;
+  --modal-enter-offset: 12px;
+  --modal-enter-scale: .98;
+}
+.modal-layer:has(#settingsForm):not(.hidden):not(.motion-closing),
+.modal-layer:has(#settingsForm):not(.hidden):not(.motion-closing) .modal {
+  animation-duration: 260ms;
+}
+.modal-layer:has(#settingsForm).motion-closing {
+  animation: gitdesk-backdrop-in var(--modal-close-duration) var(--motion-exit) reverse both;
+}
+.modal-layer:has(#settingsForm).motion-closing .modal {
+  animation-duration: var(--modal-close-duration);
 }
 
 /* Repository tools drawer */

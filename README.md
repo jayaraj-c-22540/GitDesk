@@ -192,7 +192,7 @@ When switching away from a branch with uncommitted work, GitDesk asks whether to
 - Select changed diff lines and stage or unstage them directly
 - Restore tracked files; move discarded untracked paths into the freedesktop Trash
 - Add exact-path or extension rules to `.gitignore` from a file context menu
-- Commit with a summary, description, co-authors, signing, amend mode, or bypassed hooks
+- Commit staged changes with a summary and optional description, or toggle **Amend** to update the last commit
 - Run native Git hooks and show their errors
 - Browse and filter commit history and inspect commit metadata and changed files
 - Select a consecutive commit range with Shift-click and review its aggregate file list and diff

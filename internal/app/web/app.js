@@ -749,6 +749,7 @@ async function mergeWorkingTreeStatus(status, preserveSelection = true) {
     },
   };
   if (headChanged || branchChanged) {
+    setCommitAmend(false);
     state.history = [];
     state.historySkip = 0;
     state.selectedCommit = null;
@@ -785,6 +786,7 @@ async function refresh({ quiet = false, preserveSelection = true } = {}) {
       $("#historySearch").value = "";
     }
     if (pathChanged || branchChanged || headChanged) {
+      setCommitAmend(false);
       cancelContentRequest();
       state.historyLoadSequence += 1;
       window.gitdeskMotion.finishContentChange($("#historyList"));
@@ -832,6 +834,7 @@ function renderApp(preserveSelection = true, reloadDiff = true) {
   $("#syncButton").disabled = !repo || state.busy;
   renderRecent(app?.recent || []);
   if (state.repositoryManagerOpen) renderRepositoryManager();
+  $("#commitAmend").disabled = !repo?.head;
   if (!repo) {
     $("#repositoryName").textContent = "Choose a repository";
     $("#repositoryName").removeAttribute("title");
@@ -1433,6 +1436,7 @@ function renderFiles(files, preserveSelection) {
   $("#changesSearch").classList.toggle("hidden", clean);
   $("#changesToolbar").classList.toggle("hidden", clean);
   $("#commitForm").classList.toggle("hidden", clean);
+  if (clean) setCommitAmend(false);
   const conflictCount = files.filter((file) => file.conflicted).length;
   $("#overviewConflicts").textContent = conflictCount;
   $("#changesOverview").classList.toggle("hidden", !conflictCount);
@@ -3214,7 +3218,9 @@ function showModal({
 }
 
 function closeModal() {
-  window.gitdeskMotion.closeOverlay($("#modalLayer"), 160, () => {
+  const layer = $("#modalLayer");
+  const duration = parseFloat(getComputedStyle(layer).getPropertyValue("--modal-close-duration"));
+  window.gitdeskMotion.closeOverlay(layer, duration, () => {
     $("#modalBody").innerHTML = "";
   });
 }
@@ -3775,7 +3781,6 @@ const commands = {
     if (!path) return;
     await perform("conflict-mark-resolved", { path }, "Conflict marked resolved");
   },
-  "commit-options": () => window.gitdeskMotion.setVisible($("#commitOptions"), $("#commitOptions").getAttribute("aria-hidden") === "true" || $("#commitOptions").classList.contains("hidden"), true),
   "toggle-diff-stage": () => {
     if (state.selectedFile) {
       const file = state.selectedFile;
@@ -4604,17 +4609,27 @@ $$("[data-tab]").forEach((tab) =>
   }),
 );
 
+function setCommitAmend(selected) {
+  $("#commitAmend").setAttribute("aria-pressed", String(selected));
+  $("#commitActionLabel").textContent = selected ? "Amend last commit on" : "Commit to";
+}
+
+$("#commitAmend").addEventListener("click", (event) => {
+  setCommitAmend(event.currentTarget.getAttribute("aria-pressed") !== "true");
+});
+
 async function submitCommit(body, summary) {
   if (state.busy) {
     toast("GitDesk is busy", "Wait for the current operation to finish before committing.", "error");
     return false;
   }
-  setBusy(true, "Creating commit…");
+  setBusy(true, body.amend ? "Amending commit…" : "Creating commit…");
   try {
     await api("/api/commit", { method: "POST", body });
     $("#commitSummary").value = "";
     $("#commitDescription").value = "";
-    toast("Commit created", summary);
+    setCommitAmend(false);
+    toast(body.amend ? "Commit amended" : "Commit created", summary);
     state.history = [];
     await refresh({ quiet: true, preserveSelection: false });
     return true;
@@ -4633,18 +4648,8 @@ $("#commitForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const summary = $("#commitSummary").value.trim();
   if (!summary) return;
-  const body = {
-    summary,
-    description: $("#commitDescription").value,
-    amend: $("#commitAmend").checked,
-    sign: $("#commitSign").checked,
-    bypassHooks: $("#commitBypass").checked,
-    coauthors: $("#commitCoauthors")
-      .value.split(",")
-      .map((x) => x.trim())
-      .filter(Boolean),
-  };
-  await submitCommit(body, summary);
+  const amend = $("#commitAmend").getAttribute("aria-pressed") === "true";
+  await submitCommit({ summary, description: $("#commitDescription").value, amend }, summary);
 });
 
 $("#historyMore").addEventListener("click", () => loadHistory(false));
