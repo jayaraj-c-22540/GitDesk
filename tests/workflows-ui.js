@@ -338,18 +338,21 @@ async function verifyPinnedChanges() {
 async function verifyStashMerge() {
   const repo = fixture("stash merge");
   const name = "file with spaces.txt";
+  const files = [name, ...Array.from({ length: 14 }, (_, i) => `overlap-${i + 1}.txt`)];
+  const writeLines = (lines) => files.forEach((file) => write(repo, file, lines.join("\n") + "\n"));
   const base = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
   const stashLines = [...base];
   stashLines[1] = "stashed edit";
-  write(repo, name, base.join("\n") + "\n");
-  git(repo, "commit", "-am", "Merge fixture");
-  write(repo, name, stashLines.join("\n") + "\n");
+  writeLines(base);
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", "Merge fixture");
+  writeLines(stashLines);
   write(repo, "stashed-untracked.txt", "extra from stash\n");
   git(repo, "stash", "push", "-u", "-m", "GitDesk branch stash: main");
   const stashOID = git(repo, "rev-parse", "stash@{0}");
   const local = [...base];
   local[16] = "working edit";
-  write(repo, name, local.join("\n") + "\n");
+  writeLines(local);
   await open(repo);
 
   const selectStash = async () => {
@@ -357,8 +360,18 @@ async function verifyStashMerge() {
     await page.locator('[data-branch-stash-action="restore"]').click();
     await page.getByRole("heading", { name: "Couldn’t restore the stash" }).waitFor();
   };
+  const assertScrollable = async (label) => {
+    const list = page.getByRole("list", { name: label, exact: true });
+    await list.getByText(name, { exact: true }).waitFor();
+    assert.equal(await list.getByRole("listitem").count(), files.length);
+    assert(await list.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+      return node.scrollTop > 0;
+    }), `${label} should scroll when its contents exceed the available space`);
+  };
   await page.locator("#viewBranchStashButton").click();
   await selectStash();
+  await assertScrollable("Overlapping files");
   assert(!fs.existsSync(path.join(repo, "stashed-untracked.txt")), "restore touched files before confirmation");
   await page.getByRole("button", { name: "Merge changes", exact: true }).click();
   await page.locator("#modalLayer").waitFor({ state: "hidden" });
@@ -372,11 +385,12 @@ async function verifyStashMerge() {
   const conflicting = [...local];
   conflicting[1] = "incompatible working edit";
   const expected = conflicting.join("\n") + "\n";
-  write(repo, name, expected);
+  writeLines(conflicting);
   fs.unlinkSync(path.join(repo, "stashed-untracked.txt"));
   await selectStash();
   await page.getByRole("button", { name: "Merge changes", exact: true }).click();
-  await page.locator("#stashMergeError").getByText(name, { exact: true }).waitFor();
+  await assertScrollable("Conflicting files");
+  assert(!(await page.getByRole("list", { name: "Overlapping files" }).isVisible()));
   assert.equal(fs.readFileSync(path.join(repo, name), "utf8"), expected);
   assert(!fs.existsSync(path.join(repo, "stashed-untracked.txt")));
   assert.equal(git(repo, "diff", "--cached", "--name-only"), "");

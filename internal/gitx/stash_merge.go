@@ -8,7 +8,13 @@ import (
 	"strings"
 )
 
-var ErrStashLocalOverlap = errors.New("the stash and the working tree change some of the same files")
+type StashLocalOverlap struct {
+	Paths []string
+}
+
+func (e *StashLocalOverlap) Error() string {
+	return "The stash and the working tree change some of the same files."
+}
 
 // RestoreStash preserves Git's index-aware restore when the paths do not overlap.
 func (r Runner) RestoreStash(ref string) (string, error) {
@@ -28,10 +34,14 @@ func (r Runner) RestoreStash(ref string) (string, error) {
 				local[file.OldPath] = true
 			}
 		}
+		var overlaps []string
 		for _, path := range paths {
 			if local[path] {
-				return "", ErrStashLocalOverlap
+				overlaps = append(overlaps, path)
 			}
+		}
+		if len(overlaps) != 0 {
+			return "", &StashLocalOverlap{Paths: overlaps}
 		}
 	}
 	return r.Run("stash", "pop", "--index", ref)

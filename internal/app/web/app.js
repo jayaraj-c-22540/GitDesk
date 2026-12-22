@@ -2713,13 +2713,22 @@ function renderCommitFile(commit, path, data, commitData) {
   renderInspectedDiff($("#commitDiffView"), data.diff, data.notice, [commit, path]);
 }
 
-function showStashMergeDialog(name, values) {
+function stashIssueFiles(paths, label) {
+  if (!Array.isArray(paths) || !paths.length) return "";
+  return `<ul class="stash-issue-files" role="list" aria-label="${html(label)}" tabindex="0">${paths.map((path) =>
+    `<li>${html(path)}</li>`
+  ).join("")}</ul>`;
+}
+
+function showStashMergeDialog(name, values, files) {
   const stash = state.selectedBranchStash;
   const repository = state.app?.repository?.path;
   if (!stash?.oid || !repository) return;
   showModal({
     title: "Couldn’t restore the stash",
-    body: '<p>The stash changes some of the same files you’ve edited locally. Try merging it with your current edits?</p><div class="notice warning hidden" id="stashMergeError" role="alert"></div>',
+    body: `<p>The stash changes some of the same files you’ve edited locally. Try merging it with your current edits?</p>
+      <div id="stashOverlapFiles">${stashIssueFiles(files, "Overlapping files")}</div>
+      <div class="notice warning hidden" id="stashMergeError" role="alert"></div>`,
     submit: "Merge changes",
     onSubmit: async () => {
       if (state.app?.repository?.path !== repository) return false;
@@ -2779,20 +2788,16 @@ async function perform(
     return true;
   } catch (error) {
     if (error.code === "STASH_LOCAL_OVERLAP" && state.selectedBranchStash) {
-      showStashMergeDialog(name, values);
+      showStashMergeDialog(name, values, error.details);
       return false;
     }
     const stashMergeError = (name === "stash-merge" || name === "branch-stash-merge") && $("#stashMergeError");
     if (stashMergeError) {
       stashMergeError.textContent = error.message;
-      if (error.details?.length) {
-        const files = document.createElement("ul");
-        for (const path of error.details) {
-          const item = document.createElement("li");
-          item.textContent = path;
-          files.append(item);
-        }
-        stashMergeError.append(files);
+      const conflicted = error.code === "STASH_MERGE_CONFLICT";
+      $("#stashOverlapFiles").classList.toggle("hidden", conflicted);
+      if (conflicted) {
+        stashMergeError.insertAdjacentHTML("beforeend", stashIssueFiles(error.details, "Conflicting files"));
       }
       stashMergeError.classList.remove("hidden");
       return false;

@@ -808,11 +808,25 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 			writeErrorDetails(w, http.StatusConflict, err.Error(), "STASH_MERGE_CONFLICT", mergeConflict.Paths)
 			return
 		}
-		if errors.Is(err, gitx.ErrStashLocalOverlap) ||
-			((req.Name == "stash-restore" || req.Name == "branch-stash-restore") &&
-				strings.Contains(err.Error(), "Your local changes to the following files would be overwritten by merge")) {
-			writeError(w, http.StatusConflict, err.Error(), "STASH_LOCAL_OVERLAP")
+		var overlap *gitx.StashLocalOverlap
+		if errors.As(err, &overlap) {
+			writeErrorDetails(w, http.StatusConflict, err.Error(), "STASH_LOCAL_OVERLAP", overlap.Paths)
 			return
+		}
+		if req.Name == "stash-restore" || req.Name == "branch-stash-restore" {
+			const overlapMessage = "Your local changes to the following files would be overwritten by merge:"
+			if _, lines, found := strings.Cut(err.Error(), overlapMessage+"\n"); found {
+				var paths []string
+				for _, line := range strings.Split(lines, "\n") {
+					path, ok := strings.CutPrefix(line, "\t")
+					if !ok {
+						break
+					}
+					paths = append(paths, path)
+				}
+				writeErrorDetails(w, http.StatusConflict, err.Error(), "STASH_LOCAL_OVERLAP", paths)
+				return
+			}
 		}
 		writeGitError(w, err)
 		return

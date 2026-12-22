@@ -881,6 +881,23 @@ body .commit-detail .commit-file.selected {
 .modal-layer { backdrop-filter: none; background: rgba(8, 11, 18, 0.55); }
 .modal h2, .drawer h2 { font-size: 18px; font-weight: 550; letter-spacing: -0.4px; }
 .modal-body { padding: 20px; }
+
+.stash-issue-files {
+  max-height: min(180px, 30vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 8px 0 12px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  list-style: none;
+  font-family: var(--mono);
+}
+
+.stash-issue-files li {
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+}
 .modal > header, .modal > footer { padding: 18px 20px; background: var(--panel); border-color: var(--line-soft); }
 .field label { color: var(--muted); font-size: 12px; }
 .popover { padding: 6px; border-radius: 10px; }
