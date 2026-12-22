@@ -1218,6 +1218,20 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		if oid == "" || q.Options["repository"] != g.Dir {
 			return "", errors.New("select the stash again before merging")
 		}
+		stashes, err := g.Stashes()
+		if err != nil {
+			return "", err
+		}
+		matched := false
+		for _, stash := range stashes {
+			if stash.Ref == q.Ref && stash.OID == oid {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return "", errors.New("the selected stash changed; review it again")
+		}
 		if q.Name == "branch-stash-merge" {
 			if _, err := g.ManagedBranchStash(q.Ref); err != nil {
 				return "", err

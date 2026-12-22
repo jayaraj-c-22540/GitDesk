@@ -878,6 +878,19 @@ async function initialize() {
   try {
     state.app = await api("/api/state");
     document.body.dataset.theme = resolvedTheme(state.app.preferences?.theme || "dark");
+    const preferences = state.app.preferences || {};
+    state.layout = preferences.diffMode === "unified" ? "unified" : "split";
+    state.wrap = preferences.wrapDiff !== false;
+    state.whitespace = !!preferences.hideWhitespace;
+    state.context = preferences.diffContext || 3;
+    $("#contextLines").value = String(state.context);
+    $("#ignoreWhitespace").checked = state.whitespace;
+    $("#wrapReview").classList.toggle("active", state.wrap);
+    $("#wrapReview").setAttribute("aria-pressed", String(state.wrap));
+    $("#reviewDiff").classList.toggle("wrap-lines", state.wrap);
+    $$("[data-review-layout]").forEach((button) => {
+      button.classList.toggle("active", button.dataset.reviewLayout === state.layout);
+    });
     const repository = state.app.repository;
     if (!repository) {
       throw new Error("Open a repository in the main GitDesk window before comparing branches.");

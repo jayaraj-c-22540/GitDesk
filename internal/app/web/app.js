@@ -565,7 +565,10 @@ async function reviewForcePush(values = {}, error) {
     const preview = await api(`/api/divergence?${query}`);
     if (preview.repository !== repo.path || state.app?.repository?.path !== repo.path) return false;
     if (!preview.canForce) throw new Error("The destination is not a remote branch.");
-    confirmDivergedForcePush({ ...preview, source, pushRemote, rejected: error?.message });
+    const forcePreview = { ...preview, source, pushRemote, rejected: error?.message };
+    if (state.app.preferences.confirmForcePush === false)
+      return resolveReviewedDivergence(forcePreview, "force");
+    confirmDivergedForcePush(forcePreview);
   } catch (failure) {
     toast("Unable to review force push", failure.message, "error");
   }
@@ -759,6 +762,7 @@ async function refresh({ quiet = false, preserveSelection = true } = {}) {
     const branchChanged = previous?.branch !== repository?.branch;
     const headChanged = previous?.head !== repository?.head;
     if ((pathChanged || branchChanged) && state.branchStashListOpen) setBranchStashListVisible(false);
+    if (!state.app) state.diffContext = String(next?.preferences?.diffContext || 3);
     state.app = next;
     if (pathChanged) {
       state.selectedFile = null;
@@ -804,6 +808,8 @@ function applyTheme() {
     wrapButton.title = label;
     wrapButton.setAttribute("aria-label", label);
   }
+  const context = $("#diffContextLines");
+  if (context) context.value = String(state.app?.preferences?.diffContext || 3);
 }
 
 function renderApp(preserveSelection = true, reloadDiff = true) {
@@ -3108,7 +3114,7 @@ function showModal({
   $("#modalEyebrow").textContent = eyebrow;
   $("#modalTitle").textContent = title;
   $("#modalBody").innerHTML = body;
-  $(".modal").style.width = wide ? "min(760px,100%)" : "";
+  $(".modal").style.width = wide ? "min(860px,100%)" : "";
   $("#modalFooter").innerHTML =
     `<button class="secondary-button" data-command="close-modal">Cancel</button><button class="${danger ? "danger-button" : "primary-button"}" id="modalSubmit">${html(submit)}</button>`;
   window.gitdeskMotion.openOverlay($("#modalLayer"));
@@ -3389,7 +3395,50 @@ const dialogs = {
     showModal({
       title: "Settings",
       wide: true,
-      body: `<form class="form-grid two"><div class="field"><label>Theme</label><select name="theme"><option value="dark" ${p.theme === "dark" ? "selected" : ""}>Dark</option><option value="light" ${p.theme === "light" ? "selected" : ""}>Light</option><option value="system" ${p.theme === "system" ? "selected" : ""}>System</option></select></div><div class="field"><label>Diff layout</label><select name="diffMode"><option value="unified" ${p.diffMode === "unified" ? "selected" : ""}>Unified</option><option value="split" ${p.diffMode === "split" ? "selected" : ""}>Split</option></select></div>${field("editor", "Editor command", p.editor || "", { placeholder: "code" })}${field("terminal", "Terminal command", p.terminal || "", { placeholder: "gnome-terminal" })}<label><input type="checkbox" name="wrapDiff" value="true" ${p.wrapDiff !== false ? "checked" : ""}> Wrap long diff lines</label><label><input type="checkbox" name="hideWhitespace" value="true" ${p.hideWhitespace ? "checked" : ""}> Hide whitespace-only changes</label><label><input type="checkbox" name="confirmDiscard" value="true" ${p.confirmDiscard ? "checked" : ""}> Confirm discarded changes</label><label><input type="checkbox" name="defaultPullRebase" value="true" ${p.defaultPullRebase ? "checked" : ""}> Rebase by default when pulling</label></form>`,
+      body: `<form class="settings-layout" id="settingsForm">
+        <aside class="settings-nav" aria-label="Settings sections">
+          <button type="button" class="settings-nav-item active" data-settings-section="appearance">${icon("settings")}<span><strong>Appearance</strong><small>Theme and surface</small></span></button>
+          <button type="button" class="settings-nav-item" data-settings-section="diff">${icon("panel-left-close")}<span><strong>Diff</strong><small>Layout and review</small></span></button>
+          <button type="button" class="settings-nav-item" data-settings-section="git">${icon("git-branch")}<span><strong>Git behavior</strong><small>Pull and confirmations</small></span></button>
+          <button type="button" class="settings-nav-item" data-settings-section="tools">${icon("terminal")}<span><strong>External tools</strong><small>Editor and terminal</small></span></button>
+        </aside>
+        <div class="settings-panels">
+          <section class="settings-panel active" data-settings-panel="appearance">
+            <div class="settings-heading"><h3>Appearance</h3><p>Choose how GitDesk looks on this device.</p></div>
+            <div class="settings-card">
+              <div class="settings-card-copy"><strong>Theme</strong><small>Use the app’s dark, light, or system theme.</small></div>
+              <select name="theme" class="settings-select" aria-label="Theme"><option value="dark" ${p.theme === "dark" ? "selected" : ""}>Dark</option><option value="light" ${p.theme === "light" ? "selected" : ""}>Light</option><option value="system" ${p.theme === "system" ? "selected" : ""}>System</option></select>
+            </div>
+          </section>
+          <section class="settings-panel" data-settings-panel="diff">
+            <div class="settings-heading"><h3>Diff</h3><p>Set the default review format for the main and branch-comparison windows.</p></div>
+            <div class="settings-card">
+              <div class="settings-card-copy"><strong>Layout</strong><small>Choose between one-column or side-by-side changes.</small></div>
+              <select name="diffMode" class="settings-select" aria-label="Diff layout"><option value="unified" ${p.diffMode === "unified" ? "selected" : ""}>Unified</option><option value="split" ${p.diffMode === "split" ? "selected" : ""}>Side by side</option></select>
+            </div>
+            <div class="settings-card">
+              <div class="settings-card-copy"><strong>Context lines</strong><small>Unchanged lines shown around each change.</small></div>
+              <select name="diffContext" class="settings-select" aria-label="Default diff context"><option value="0" ${p.diffContext === 0 ? "selected" : ""}>0 lines</option><option value="1" ${p.diffContext === 1 ? "selected" : ""}>1 line</option><option value="3" ${(p.diffContext || 3) === 3 ? "selected" : ""}>3 lines</option><option value="5" ${p.diffContext === 5 ? "selected" : ""}>5 lines</option><option value="10" ${p.diffContext === 10 ? "selected" : ""}>10 lines</option><option value="20" ${p.diffContext === 20 ? "selected" : ""}>20 lines</option><option value="50" ${p.diffContext === 50 ? "selected" : ""}>50 lines</option><option value="100" ${p.diffContext === 100 ? "selected" : ""}>100 lines</option><option value="999999" ${p.diffContext === 999999 ? "selected" : ""}>Full file</option></select>
+            </div>
+            <label class="settings-card settings-toggle"><span class="settings-card-copy"><strong>Wrap long lines</strong><small>Keep wide source lines inside the diff pane.</small></span><input type="checkbox" name="wrapDiff" value="true" ${p.wrapDiff !== false ? "checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
+            <label class="settings-card settings-toggle"><span class="settings-card-copy"><strong>Hide whitespace-only changes</strong><small>Ignore indentation and spacing-only edits in diffs.</small></span><input type="checkbox" name="hideWhitespace" value="true" ${p.hideWhitespace ? "checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
+          </section>
+          <section class="settings-panel" data-settings-panel="git">
+            <div class="settings-heading"><h3>Git behavior</h3><p>Choose defaults and safety confirmations for Git operations.</p></div>
+            <div class="settings-card">
+              <div class="settings-card-copy"><strong>Pull strategy</strong><small>Used when pulling or updating from the default branch.</small></div>
+              <select name="defaultPullRebase" class="settings-select" aria-label="Default pull strategy"><option value="false" ${p.defaultPullRebase ? "" : "selected"}>Merge</option><option value="true" ${p.defaultPullRebase ? "selected" : ""}>Rebase</option></select>
+            </div>
+            <label class="settings-card settings-toggle"><span class="settings-card-copy"><strong>Confirm discarded changes</strong><small>Ask before restoring or deleting local edits.</small></span><input type="checkbox" name="confirmDiscard" value="true" ${p.confirmDiscard ? "checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
+            <label class="settings-card settings-toggle"><span class="settings-card-copy"><strong>Confirm force pushes</strong><small>Require review before replacing remote history.</small></span><input type="checkbox" name="confirmForcePush" value="true" ${p.confirmForcePush ? "checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
+          </section>
+          <section class="settings-panel" data-settings-panel="tools">
+            <div class="settings-heading"><h3>External tools</h3><p>Configure commands used by Repository and file actions.</p></div>
+            <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Editor command</strong><small>Launch this command for Open in editor.</small></div><input name="editor" value="${html(p.editor || "")}" placeholder="code" autocomplete="off"></div>
+            <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Terminal command</strong><small>Launch this command at the repository root.</small></div><input name="terminal" value="${html(p.terminal || "")}" placeholder="gnome-terminal" autocomplete="off"></div>
+          </section>
+        </div>
+      </form>`,
       submit: "Save settings",
       onSubmit: async (v) => {
         try {
@@ -3400,12 +3449,16 @@ const dialogs = {
             terminal: v.terminal,
             wrapDiff: v.wrapDiff === "true",
             hideWhitespace: v.hideWhitespace === "true",
+            diffContext: Number(v.diffContext) || 3,
             confirmDiscard: v.confirmDiscard === "true",
-            confirmForcePush: p.confirmForcePush,
+            confirmForcePush: v.confirmForcePush === "true",
             defaultPullRebase: v.defaultPullRebase === "true",
           };
           await api("/api/preferences", { method: "POST", body: preferences });
           state.app.preferences = preferences;
+          state.diffContext = String(preferences.diffContext);
+          const contextSelect = $("#diffContextLines");
+          if (contextSelect) contextSelect.value = state.diffContext;
           applyTheme();
           const target =
             document.getElementById(state.currentDiffTarget) || $("#diffView");
@@ -3418,6 +3471,15 @@ const dialogs = {
         }
       },
     });
+    for (const button of $$("[data-settings-section]", $("#modalBody"))) {
+      button.addEventListener("click", () => {
+        $$("[data-settings-section]", $("#modalBody")).forEach((item) =>
+          item.classList.toggle("active", item === button));
+        $$("[data-settings-panel]", $("#modalBody")).forEach((panel) =>
+          panel.classList.toggle("active", panel.dataset.settingsPanel === button.dataset.settingsSection));
+        $(".settings-panels", $("#modalBody"))?.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
   },
   patchEditor() {
     if (!state.selectedFile) return;
@@ -3658,7 +3720,6 @@ const commands = {
       return toast("Select changed lines", "Click or drag across changed line numbers first.", "error");
     await applyLineSelectionImmediately();
   },
-  "diff-settings": () => dialogs.settings(),
   "refresh-history": () => {
     state.historyQuery = $("#historySearch").value.trim();
     loadHistory(true);

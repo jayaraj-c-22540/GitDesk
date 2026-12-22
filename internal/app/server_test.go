@@ -190,6 +190,9 @@ func TestForceWithLeasePushesRewrittenPublishedHistory(t *testing.T) {
 	if _, err := bootstrap.Run("init", "--bare", remote); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := bootstrap.Run("--git-dir="+remote, "config", "safe.bareRepository", "all"); err != nil {
+		t.Fatal(err)
+	}
 
 	repo := filepath.Join(dir, "repo")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
@@ -283,8 +286,8 @@ func TestForceWithLeasePushesRewrittenPublishedHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	remoteRunner := gitx.Runner{Dir: remote}
-	remoteHead, err := remoteRunner.Run("rev-parse", "refs/heads/main")
+	remoteRunner := gitx.Runner{Dir: dir}
+	remoteHead, err := remoteRunner.Run("--git-dir="+remote, "rev-parse", "refs/heads/main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -791,5 +794,47 @@ func TestManualStashCanBePreviewedAndRestoredWithIndexState(t *testing.T) {
 	stashes, err = g.Stashes()
 	if err != nil || len(stashes) != 0 {
 		t.Fatalf("restored manual stash should be popped: %+v, %v", stashes, err)
+	}
+}
+
+func TestStashMergeRejectsOIDThatDoesNotMatchSelectedStash(t *testing.T) {
+	dir := t.TempDir()
+	g := gitx.Runner{Dir: dir}
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.com"},
+	} {
+		if _, err := g.Run(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("add", "file.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("commit", "-m", "base"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("stash\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run("stash", "push", "-m", "selected stash"); err != nil {
+		t.Fatal(err)
+	}
+	stashes, err := g.Stashes()
+	if err != nil || len(stashes) != 1 {
+		t.Fatalf("expected one stash: %+v, %v", stashes, err)
+	}
+	a := &App{repo: dir, logger: log.New(io.Discard, "", 0)}
+	_, err = a.perform(g, actionRequest{
+		Name:    "stash-merge",
+		Ref:     stashes[0].Ref,
+		Options: map[string]string{"stashOID": strings.Repeat("0", 40), "repository": dir},
+	})
+	if err == nil || !strings.Contains(err.Error(), "stash list changed") {
+		t.Fatalf("mismatched stash OID was accepted: %v", err)
 	}
 }

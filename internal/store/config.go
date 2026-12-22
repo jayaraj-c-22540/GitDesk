@@ -16,6 +16,7 @@ type Preferences struct {
 	DiffMode          string `json:"diffMode"`
 	WrapDiff          bool   `json:"wrapDiff"`
 	HideWhitespace    bool   `json:"hideWhitespace"`
+	DiffContext       int    `json:"diffContext"`
 	ConfirmDiscard    bool   `json:"confirmDiscard"`
 	ConfirmForcePush  bool   `json:"confirmForcePush"`
 	DefaultPullRebase bool   `json:"defaultPullRebase"`
@@ -56,6 +57,9 @@ func Open() (*Store, error) {
 			if _, ok := shape.Preferences["wrapDiff"]; !ok {
 				s.cfg.Preferences.WrapDiff = true
 			}
+			if _, ok := shape.Preferences["diffContext"]; !ok {
+				s.cfg.Preferences.DiffContext = 3
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -68,7 +72,7 @@ func Open() (*Store, error) {
 
 func defaults() Config {
 	return Config{Preferences: Preferences{
-		Theme: "dark", DiffMode: "unified", WrapDiff: true, ConfirmDiscard: true, ConfirmForcePush: true,
+		Theme: "dark", DiffMode: "unified", WrapDiff: true, DiffContext: 3, ConfirmDiscard: true, ConfirmForcePush: true,
 	}}
 }
 
@@ -153,6 +157,11 @@ func (s *Store) SetPreferences(p Preferences) error {
 	}
 	if p.DiffMode != "split" {
 		p.DiffMode = "unified"
+	}
+	switch p.DiffContext {
+	case 0, 1, 3, 5, 10, 20, 50, 100, 999999:
+	default:
+		p.DiffContext = 3
 	}
 	s.cfg.Preferences = p
 	return s.saveLocked()

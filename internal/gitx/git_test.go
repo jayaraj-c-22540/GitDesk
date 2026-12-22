@@ -316,6 +316,123 @@ func TestSwitchBranchLeaveStoresChangesWithoutAutoRestore(t *testing.T) {
 	}
 }
 
+func TestSwitchBranchLeaveKeepsPinnedFileAndStashesOtherChanges(t *testing.T) {
+	r := newTestRepository(t)
+	writeTestFile(t, r, "pinned.txt", "base\n")
+	writeTestFile(t, r, "other.txt", "base\n")
+	commitAll(t, r, "base")
+	if _, err := r.Run("branch", "feature"); err != nil {
+		t.Fatal(err)
+	}
+
+	writeTestFile(t, r, "pinned.txt", "pinned work\n")
+	writeTestFile(t, r, "other.txt", "other work\n")
+	if _, err := r.SwitchBranch("feature", false, "leave", "pinned.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(r.Dir, "pinned.txt")); string(got) != "pinned work\n" {
+		t.Fatalf("pinned file did not remain in the destination branch: %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(r.Dir, "other.txt")); string(got) != "base\n" {
+		t.Fatalf("unpinned file leaked to feature: %q", got)
+	}
+	stashes, err := r.Stashes()
+	if err != nil || len(stashes) != 1 || !stashes[0].Auto {
+		t.Fatalf("expected one branch stash for unpinned changes: %+v, %v", stashes, err)
+	}
+	if _, err := r.Run("switch", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(r.Dir, "pinned.txt")); string(got) != "pinned work\n" {
+		t.Fatalf("pinned file was not restored on the original branch: %q", got)
+	}
+}
+
+func TestMergeStashKeepsStashAndLocalChangesOnConflict(t *testing.T) {
+	r := newTestRepository(t)
+	writeTestFile(t, r, "file.txt", "base\n")
+	commitAll(t, r, "base")
+
+	writeTestFile(t, r, "file.txt", "stash\n")
+	if _, err := r.Run("stash", "push", "-m", "merge conflict test"); err != nil {
+		t.Fatal(err)
+	}
+	stashOID, err := r.Run("rev-parse", "--verify", "refs/stash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stashOID = strings.TrimSpace(stashOID)
+
+	writeTestFile(t, r, "file.txt", "local\n")
+	_, err = r.MergeStash(stashOID)
+	var conflict *StashMergeConflict
+	if !errors.As(err, &conflict) {
+		t.Fatalf("expected a stash merge conflict, got %v", err)
+	}
+	if len(conflict.Paths) != 1 || conflict.Paths[0] != "file.txt" {
+		t.Fatalf("unexpected conflicting paths: %+v", conflict.Paths)
+	}
+	if got, _ := os.ReadFile(filepath.Join(r.Dir, "file.txt")); string(got) != "local\n" {
+		t.Fatalf("conflict changed the working file: %q", got)
+	}
+	stashes, err := r.Stashes()
+	if err != nil || len(stashes) != 1 {
+		t.Fatalf("stash should remain after a conflict: %+v, %v", stashes, err)
+	}
+}
+
+func TestMergeStashMergesSeparateEditsAndKeepsStash(t *testing.T) {
+	r := newTestRepository(t)
+	writeTestFile(t, r, "file.txt", "one\nthree\n")
+	commitAll(t, r, "base")
+
+	writeTestFile(t, r, "file.txt", "one\nstash\nthree\n")
+	if _, err := r.Run("stash", "push", "-m", "merge success test"); err != nil {
+		t.Fatal(err)
+	}
+	stashOID, err := r.Run("rev-parse", "--verify", "refs/stash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stashOID = strings.TrimSpace(stashOID)
+
+	writeTestFile(t, r, "file.txt", "one\nthree\nlocal\n")
+	if _, err := r.MergeStash(stashOID); err != nil {
+		t.Fatalf("separate stash edits should merge: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(r.Dir, "file.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "stash") || !strings.Contains(string(got), "local") {
+		t.Fatalf("merged working file lost one side: %q", got)
+	}
+	stashes, err := r.Stashes()
+	if err != nil || len(stashes) != 1 {
+		t.Fatalf("successful merge should keep the stash: %+v, %v", stashes, err)
+	}
+}
+
+func TestStageAllUnpinnedLeavesPinnedFilesUntouched(t *testing.T) {
+	r := newTestRepository(t)
+	writeTestFile(t, r, "pinned.txt", "base\n")
+	writeTestFile(t, r, "other.txt", "base\n")
+	commitAll(t, r, "base")
+
+	writeTestFile(t, r, "pinned.txt", "pinned work\n")
+	writeTestFile(t, r, "other.txt", "other work\n")
+	if _, err := r.StageAllUnpinned([]string{"pinned.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := r.Run("status", "--porcelain=v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(status, " M pinned.txt") || !strings.Contains(status, "M  other.txt") {
+		t.Fatalf("stage-all-unpinned ignored the pinned boundary: %q", status)
+	}
+}
+
 func TestSwitchBranchBringCarriesChanges(t *testing.T) {
 	r := newTestRepository(t)
 	writeTestFile(t, r, "file.txt", "base\n")
