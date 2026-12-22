@@ -759,6 +759,180 @@ input[type="checkbox"] {
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+.commit-draft-dialog {
+  display: grid;
+  gap: 18px;
+}
+.commit-draft-overview {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  background: linear-gradient(135deg, var(--accent-soft), var(--panel-inset));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  border-radius: 10px;
+}
+.commit-draft-icon {
+  flex: 0 0 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 800;
+}
+.commit-draft-overview strong {
+  display: block;
+  color: var(--text);
+  font-size: 13px;
+}
+.commit-draft-overview p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.commit-draft-template {
+  display: grid;
+  gap: 9px;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+}
+.commit-draft-template legend {
+  margin-bottom: 9px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.commit-draft-template-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.commit-draft-template-options label {
+  position: relative;
+  cursor: pointer;
+}
+.commit-draft-template-options input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.commit-draft-template-options label > span,
+.commit-draft-template-options button {
+  display: block;
+  padding: 5px 10px;
+  color: var(--muted);
+  background: var(--panel-inset);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.commit-draft-template-options button {
+  border-style: dashed;
+}
+.commit-draft-template-options input:checked + span {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.commit-draft-template-options input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.commit-draft-template-about {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--subtle);
+  font-size: 10px;
+}
+.commit-draft-template-about small {
+  min-width: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.commit-draft-template-about > span {
+  display: flex;
+  flex-shrink: 0;
+  gap: 10px;
+}
+.commit-draft-template-about button {
+  padding: 0;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  font-size: 10px;
+  cursor: pointer;
+}
+.commit-draft-template-editor {
+  display: grid;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.commit-draft-template-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.commit-draft-notes label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.commit-draft-notes label span {
+  color: var(--subtle);
+  font-size: 10px;
+  font-weight: 500;
+}
+.commit-draft-notes textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+.commit-draft-live {
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  color: var(--muted);
+  background: var(--panel-inset);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+.commit-draft-footnote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.commit-draft-footnote-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+.modal:has(.commit-draft-dialog) {
+  width: min(520px, 100%);
+}
+.modal:has(.commit-draft-dialog) .modal-body {
+  padding: 20px;
+}
 .avatar {
   display: grid;
   place-items: center;
@@ -1617,6 +1791,11 @@ input[type="checkbox"] {
   background: var(--panel-2);
   border: 1px solid var(--line);
   border-radius: 8px;
+}
+.settings-card.highlight {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 .settings-card-copy {
   min-width: 0;

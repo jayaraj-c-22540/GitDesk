@@ -266,6 +266,8 @@ function requestLoading(path, options) {
   } else if (endpoint === "/api/history") {
     target = $("#historyPanel");
     label = "Loading commit history…";
+  } else if (endpoint === "/api/commit-draft") {
+    label = "Drafting with Copilot…";
   } else if (endpoint === "/api/state") {
     label = state.busy ? $("#statusMessage").textContent : "Loading repository…";
   } else if (endpoint === "/api/compare") {
@@ -424,13 +426,17 @@ async function remoteOperation(path, options) {
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-  const display = document.createElement("div");
+  const drafting = path === "/api/commit-draft";
+  const display = document.createElement(drafting ? "pre" : "div");
   display.setAttribute("role", "status");
-  display.className = "operation-progress";
-  display.textContent = "Starting Git…";
+  display.className = drafting ? "operation-progress commit-draft-live" : "operation-progress";
+  display.textContent = drafting ? "Waiting for Copilot…" : "Starting Git…";
+  // Screen readers would otherwise announce every streamed update.
+  if (drafting) display.setAttribute("aria-live", "off");
   const modalBody = $("#modalBody");
   const modalOpen = !$("#modalLayer").classList.contains("hidden");
   if (modalOpen) modalBody.append(display);
+  if (drafting) display.scrollIntoView({ block: "nearest" });
   let active = true;
   let timer;
   let message = "";
@@ -445,7 +451,8 @@ async function remoteOperation(path, options) {
         message = response.message;
         syncProgress?.update(message);
         display.textContent = message;
-        $("#statusMessage").textContent = message;
+        if (drafting) display.scrollTop = display.scrollHeight;
+        else $("#statusMessage").textContent = message;
       }
     } catch {
       // The operation request reports Git failures.
@@ -1564,6 +1571,7 @@ function renderFiles(files, preserveSelection) {
     title: bulkTitle,
   });
   $("#commitButton").disabled = staged === 0;
+  $("#draftCommit").disabled = staged === 0;
 }
 
 async function loadDiff(file, quiet = false, renderFileList = true) {
@@ -3563,7 +3571,7 @@ const dialogs = {
       onSubmit: (v) => perform("reset", v, "Branch reset"),
     });
   },
-  settings() {
+  settings(highlight = "") {
     const p = state.app.preferences;
     showModal({
       title: "Settings",
@@ -3573,7 +3581,7 @@ const dialogs = {
           <button type="button" class="settings-nav-item active" data-settings-section="appearance">${icon("settings")}<span><strong>Appearance</strong><small>Theme and surface</small></span></button>
           <button type="button" class="settings-nav-item" data-settings-section="diff">${icon("panel-left-close")}<span><strong>Diff</strong><small>Layout and review</small></span></button>
           <button type="button" class="settings-nav-item" data-settings-section="git">${icon("git-branch")}<span><strong>Git behavior</strong><small>Pull and confirmations</small></span></button>
-          <button type="button" class="settings-nav-item" data-settings-section="tools">${icon("terminal")}<span><strong>External tools</strong><small>Editor and terminal</small></span></button>
+          <button type="button" class="settings-nav-item" data-settings-section="tools">${icon("terminal")}<span><strong>External tools</strong><small>Editor, terminal, Copilot</small></span></button>
         </aside>
         <div class="settings-panels">
           <section class="settings-panel active" data-settings-panel="appearance">
@@ -3609,6 +3617,7 @@ const dialogs = {
             <div class="settings-heading"><h3>External tools</h3><p>Configure commands used by Repository and file actions.</p></div>
             <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Editor command</strong><small>Launch this command for Open in editor.</small></div><input name="editor" value="${html(p.editor || "")}" placeholder="code" autocomplete="off"></div>
             <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Terminal command</strong><small>Launch this command at the repository root.</small></div><input name="terminal" value="${html(p.terminal || "")}" placeholder="gnome-terminal" autocomplete="off"></div>
+            <div class="settings-card settings-field"><div class="settings-card-copy"><strong>GitHub Copilot CLI path</strong><small>Required for Draft with AI.</small></div><input name="copilotPath" value="${html(p.copilotPath || "")}" placeholder="/path/to/copilot" aria-label="GitHub Copilot CLI path" autocomplete="off" spellcheck="false"></div>
           </section>
         </div>
       </form>`,
@@ -3620,6 +3629,7 @@ const dialogs = {
             diffMode: v.diffMode,
             editor: v.editor,
             terminal: v.terminal,
+            copilotPath: v.copilotPath.trim(),
             wrapDiff: v.wrapDiff === "true",
             hideWhitespace: v.hideWhitespace === "true",
             diffContext: Number(v.diffContext) || 3,
@@ -3652,6 +3662,13 @@ const dialogs = {
           panel.classList.toggle("active", panel.dataset.settingsPanel === button.dataset.settingsSection));
         $(".settings-panels", $("#modalBody"))?.scrollTo({ top: 0, behavior: "smooth" });
       });
+    }
+    if (highlight) {
+      $('[data-settings-section="tools"]', $("#modalBody")).click();
+      const input = $(`input[name="${highlight}"]`, $("#modalBody"));
+      input.closest(".settings-card").classList.add("highlight");
+      // Runs after showModal has placed its own initial focus.
+      setTimeout(() => input.isConnected && input.focus(), 60);
     }
   },
   patchEditor() {
@@ -4712,6 +4729,189 @@ function setCommitAmend(selected) {
 $("#commitAmend").addEventListener("click", (event) => {
   setCommitAmend(event.currentTarget.getAttribute("aria-pressed") !== "true");
 });
+
+$("#draftCommit").addEventListener("click", () => {
+  if (!state.app?.preferences?.copilotPath) return askForCopilotPath("Set the GitHub Copilot CLI path to use Draft with AI.");
+  const repo = state.app?.repository;
+  const stagedCount = repo?.files.filter(isIndexChanged).length || 0;
+  if (!stagedCount) return toast("No staged changes", "Stage a file before drafting a commit message.", "error");
+  const summary = $("#commitSummary");
+  const description = $("#commitDescription");
+  const originalSummary = summary.value;
+  const originalDescription = description.value;
+  showModal({
+    title: "Draft a commit message",
+    submit: "Draft message",
+    body: `<div class="commit-draft-dialog">
+      <div class="commit-draft-overview">
+        <div class="commit-draft-icon" aria-hidden="true">AI</div>
+        <div>
+          <strong>${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} will be reviewed</strong>
+          <p>GitDesk sends the staged patch to Copilot. Release drafts also include committed changes since the previous release. Unstaged changes are excluded.</p>
+        </div>
+      </div>
+      <form>
+        <fieldset class="commit-draft-template">
+          <legend>Message template</legend>
+          <div class="commit-draft-template-options"></div>
+          <div class="commit-draft-template-about">
+            <small></small>
+            <span class="hidden">
+              <button type="button" data-template-action="edit">Edit</button>
+              <button type="button" data-template-action="delete">Delete</button>
+            </span>
+          </div>
+          <div class="commit-draft-template-editor hidden">
+            <div class="field">
+              <label for="draftTemplateName">Tag</label>
+              <input id="draftTemplateName" maxlength="20" placeholder="DOCS" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="draftTemplateInstructions">How to write the message</label>
+              <textarea id="draftTemplateInstructions" rows="4" maxlength="2000" placeholder="summary: short sentence about what was documented&#10;description: one &quot;-&quot; point per changed page"></textarea>
+            </div>
+            <div class="commit-draft-template-editor-actions">
+              <button type="button" class="secondary-button" data-template-action="cancel">Cancel</button>
+              <button type="button" class="primary-button" data-template-action="save">Save template</button>
+            </div>
+          </div>
+        </fieldset>
+        <div class="field commit-draft-notes">
+          <label for="draftCommitNotes">Additional notes <span>Optional</span></label>
+          <textarea id="draftCommitNotes" name="notes" rows="4" maxlength="1000" placeholder="Add context the diff cannot show, such as the reason for the change"></textarea>
+          <small>Avoid secrets or other sensitive information. The staged patch may itself contain private code.</small>
+        </div>
+      </form>
+      <div class="commit-draft-footnote">
+        <span class="commit-draft-footnote-dot" aria-hidden="true"></span>
+        The generated text replaces this form's current draft. No commit is created.
+      </div>
+    </div>`,
+    onSubmit: async ({ template, notes }, form) => {
+      const current = state.app?.repository;
+      if (current?.path !== repo.path || current.fingerprint !== repo.fingerprint) {
+        toast("Repository changed", "Reopen the draft dialog to review the current changes.", "error");
+        return false;
+      }
+      try {
+        const draft = await remoteOperation("/api/commit-draft", {
+          method: "POST",
+          body: { template, notes: notes.trim() },
+        });
+        if (!form.isConnected || $("#modalLayer").inert) return false;
+        const latest = state.app?.repository;
+        if (latest?.path !== repo.path || latest.fingerprint !== repo.fingerprint ||
+          summary.value !== originalSummary || description.value !== originalDescription) {
+          toast("Draft not applied", "The repository or commit form changed while Copilot was working.", "error");
+          return false;
+        }
+        summary.value = draft.summary;
+        description.value = draft.description;
+        toast("Commit draft ready", "Review and edit it before committing.");
+        return true;
+      } catch (error) {
+        if (form.isConnected && !$("#modalLayer").inert) {
+          if (error.code === "COPILOT_PATH") askForCopilotPath(error.message);
+          else toast("Could not draft a commit message", error.message, "error");
+        }
+        return false;
+      }
+    },
+  });
+  setupDraftTemplates($(".commit-draft-template", $("#modalBody")));
+});
+
+function askForCopilotPath(message) {
+  toast("Copilot CLI not configured", message, "error");
+  dialogs.settings("copilotPath");
+}
+
+const builtinDraftTemplates = {
+  fix: ["FIX", "Bug fixes and corrections."],
+  feature: ["FEATURE", "New functionality."],
+  enhancement: ["ENHANCEMENT", "Improvements to existing work."],
+  release: ["RELEASE", "Release notes since the last release tag or [RELEASE] commit, with commit IDs. Copilot can read a copy of all tracked files to find the version."],
+};
+
+function setupDraftTemplates(root) {
+  const options = $(".commit-draft-template-options", root);
+  const about = $(".commit-draft-template-about", root);
+  const editor = $(".commit-draft-template-editor", root);
+  const nameInput = $("#draftTemplateName", root);
+  const instructionsInput = $("#draftTemplateInstructions", root);
+  const deleteButton = $('[data-template-action="delete"]', root);
+  let editing = "";
+  const custom = () => state.app.draftTemplates || [];
+  const selected = () => $('input[name="template"]:checked', options)?.value || "fix";
+  const selectedCustom = () => custom().find((item) => `custom:${item.name}` === selected());
+
+  const describe = () => {
+    const item = selectedCustom();
+    $("small", about).textContent = item ? item.instructions : builtinDraftTemplates[selected()][1];
+    $("span", about).classList.toggle("hidden", !item);
+    deleteButton.textContent = "Delete";
+  };
+  const chip = (value, name, checked) =>
+    `<label><input type="radio" name="template" value="${html(value)}" ${checked ? "checked" : ""}><span>${html(name)}</span></label>`;
+  const render = (value) => {
+    const values = [...Object.keys(builtinDraftTemplates), ...custom().map((item) => `custom:${item.name}`)];
+    const active = values.includes(value) ? value : "fix";
+    options.innerHTML =
+      Object.entries(builtinDraftTemplates).map(([key, [name]]) => chip(key, name, key === active)).join("") +
+      custom().map((item) => chip(`custom:${item.name}`, item.name, `custom:${item.name}` === active)).join("") +
+      `<button type="button" data-template-action="new">+ New</button>`;
+    describe();
+  };
+  const openEditor = (item) => {
+    editing = item?.name || "";
+    nameInput.value = editing;
+    instructionsInput.value = item?.instructions || "";
+    editor.classList.remove("hidden");
+    nameInput.focus();
+  };
+  const store = async (templates, value) => {
+    try {
+      state.app.draftTemplates = await api("/api/draft-templates", { method: "POST", body: { templates } });
+      editor.classList.add("hidden");
+      render(value);
+    } catch (error) {
+      toast("Could not save the template", error.message, "error");
+    }
+  };
+  const save = () => {
+    const item = { name: nameInput.value.trim().toUpperCase(), instructions: instructionsInput.value.trim() };
+    const templates = custom().filter((other) => other.name !== editing);
+    const index = custom().findIndex((other) => other.name === editing);
+    templates.splice(index < 0 ? templates.length : index, 0, item);
+    store(templates, `custom:${item.name}`);
+  };
+
+  options.addEventListener("change", describe);
+  root.addEventListener("click", (event) => {
+    const action = event.target.closest("[data-template-action]")?.dataset.templateAction;
+    if (action === "new") openEditor();
+    else if (action === "edit") openEditor(selectedCustom());
+    else if (action === "cancel") editor.classList.add("hidden");
+    else if (action === "save") save();
+    else if (action === "delete") {
+      // A second click confirms, so one slip does not lose a template.
+      if (deleteButton.textContent === "Delete") {
+        deleteButton.textContent = "Confirm delete";
+        return;
+      }
+      const name = selectedCustom()?.name;
+      editor.classList.add("hidden");
+      store(custom().filter((item) => item.name !== name), "fix");
+    }
+  });
+  // Enter in the tag field would otherwise submit the form and reload the page.
+  nameInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    save();
+  });
+  render("fix");
+}
 
 async function submitCommit(body, summary) {
   if (state.busy) {

@@ -62,6 +62,7 @@ type appState struct {
 	GitVersion string `json:"gitVersion"`
 
 	PinnedPaths []string              `json:"pinnedPaths,omitempty"`
+	Templates   []store.DraftTemplate `json:"draftTemplates,omitempty"`
 	Recent      []string              `json:"recent"`
 	Preferences store.Preferences     `json:"preferences"`
 	Repository  *gitx.RepositoryState `json:"repository,omitempty"`
@@ -171,6 +172,8 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/compare/review", a.saveReview)
 	mux.HandleFunc("GET /api/compare/diff", a.getCompareDiff)
 	mux.HandleFunc("POST /api/commit", a.commit)
+	mux.HandleFunc("POST /api/commit-draft", a.draftCommit)
+	mux.HandleFunc("POST /api/draft-templates", a.saveDraftTemplates)
 	mux.HandleFunc("POST /api/action", a.action)
 	mux.HandleFunc("GET /api/progress", a.getProgress)
 	mux.HandleFunc("GET /api/divergence", a.getDivergence)
@@ -268,7 +271,7 @@ func (a *App) runner() (gitx.Runner, error) {
 func (a *App) getState(w http.ResponseWriter, _ *http.Request) {
 	cfg := a.store.Get()
 	gitVersion, _ := gitx.Runner{}.Run("--version")
-	state := appState{Version: "0.5.1", Platform: runtime.GOOS + "/" + runtime.GOARCH, GitVersion: strings.TrimSpace(gitVersion), Recent: cfg.Recent, Preferences: cfg.Preferences}
+	state := appState{Version: "0.5.1", Platform: runtime.GOOS + "/" + runtime.GOARCH, GitVersion: strings.TrimSpace(gitVersion), Recent: cfg.Recent, Preferences: cfg.Preferences, Templates: cfg.Templates}
 	if runner, err := a.runner(); err == nil {
 		if repo, err := runner.State(); err == nil {
 			state.Repository = &repo

@@ -41,6 +41,15 @@
   files, and keep saved stashes and Git operation banners accessible.
 - Simplify the commit form to a summary, optional description, and a single
   **Amend** toggle in place of the Options menu.
+- Draft a commit message from the current staged patch and optional notes using
+  fix, feature, enhancement, release, or your own saved templates, with Copilot's output shown
+  live while it works. Release notes summarize
+  changes since the latest release tag or `[RELEASE]` commit, grouping the
+  commits of each change,
+  include full history from `v0.0.0` when no earlier release exists, and let
+  Copilot find the project version with read-only tools over a copy of the
+  tracked files. Requires the Copilot CLI path set under **Settings → External
+  tools**.
 - Remove **Amend commit…**, **Undo commit**, **Checkout commit**, and
   **Reorder commits…** from the History right-click menu.
 - Edit commit titles and descriptions from History, including pushed commits.

@@ -13,6 +13,7 @@ type Preferences struct {
 	Theme             string `json:"theme"`
 	Editor            string `json:"editor"`
 	Terminal          string `json:"terminal"`
+	CopilotPath       string `json:"copilotPath"`
 	DiffMode          string `json:"diffMode"`
 	WrapDiff          bool   `json:"wrapDiff"`
 	HideWhitespace    bool   `json:"hideWhitespace"`
@@ -22,7 +23,14 @@ type Preferences struct {
 	DefaultPullRebase bool   `json:"defaultPullRebase"`
 }
 
+// DraftTemplate is a user-defined commit message template.
+type DraftTemplate struct {
+	Name         string `json:"name"`
+	Instructions string `json:"instructions"`
+}
+
 type Config struct {
+	Templates   []DraftTemplate     `json:"draftTemplates,omitempty"`
 	Pinned      map[string][]string `json:"pinned,omitempty"`
 	Reviews     map[string]Review   `json:"reviews,omitempty"`
 	Current     string              `json:"current"`
@@ -167,6 +175,18 @@ func (s *Store) SetPreferences(p Preferences) error {
 	return s.saveLocked()
 }
 
+func (s *Store) SetDraftTemplates(templates []DraftTemplate) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous := s.cfg.Templates
+	s.cfg.Templates = slices.Clone(templates)
+	if err := s.saveLocked(); err != nil {
+		s.cfg.Templates = previous
+		return err
+	}
+	return nil
+}
+
 func (s *Store) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
@@ -186,6 +206,7 @@ func clone(cfg Config) Config {
 	copyOf := cfg
 	copyOf.Reviews = nil
 	copyOf.Pinned = nil
+	copyOf.Templates = slices.Clone(cfg.Templates)
 	copyOf.Recent = append([]string(nil), cfg.Recent...)
 	return copyOf
 }
