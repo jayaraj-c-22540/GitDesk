@@ -1070,6 +1070,38 @@ async function verifyChangesContextMenu() {
   assert.equal(git(repo, "diff", "--cached", "--name-only"), "");
 }
 
+async function verifyCleanChangesSidebar() {
+  const repo = fixture("clean changes sidebar");
+  const name = "file with spaces.txt";
+  await open(repo);
+  const list = page.locator("#fileList");
+  const clean = list.getByText("Working tree is clean", { exact: true });
+  const search = page.locator("#fileFilter");
+  const toolbar = page.locator("#changesToolbar");
+  await clean.waitFor();
+  await search.waitFor({ state: "hidden" });
+  await toolbar.waitFor({ state: "hidden" });
+  await clean.click({ button: "right" });
+  assert.equal(await page.locator("#popover").isVisible(), false);
+
+  write(repo, name, "staged change\n");
+  git(repo, "add", "--", name);
+  await refresh();
+  await row(name).waitFor();
+  await search.fill("no matching path");
+  await list.getByText("No matching files", { exact: true }).waitFor();
+  assert(await toolbar.isVisible(), "bulk toolbar disappeared on an empty filter result");
+  await page.locator("#clearFileFilter").click();
+  await row(name).waitFor();
+
+  await page.locator("#stashChangesButton").click();
+  await clean.waitFor();
+  await search.waitFor({ state: "hidden" });
+  await toolbar.waitFor({ state: "hidden" });
+  await page.locator("#viewBranchStashButton").click();
+  await page.locator(".branch-stash-card").waitFor();
+}
+
 async function verifyDiffSearch() {
   const repo = fixture("search within diff");
   const first = "first.txt", second = "second.txt";
@@ -1685,6 +1717,7 @@ async function main() {
   }
   if (process.argv.includes("--file-context-menu-only")) {
     await check("Changes file right-click opens the file actions menu", verifyChangesContextMenu);
+    await check("Clean Changes sidebar hides file controls but keeps saved stashes", verifyCleanChangesSidebar);
     return;
   }
   if (process.argv.includes("--diff-search-only")) {
@@ -1806,6 +1839,7 @@ async function main() {
     await open(repo);
   });
   await check("Changes file right-click opens the file actions menu", verifyChangesContextMenu);
+  await check("Clean Changes sidebar hides file controls but keeps saved stashes", verifyCleanChangesSidebar);
   await open(repo);
   await check("File search, scopes, stage/unstage, mixed state and bulk controls", async () => {
     write(repo, "file with spaces.txt", "base\nstaged addition\n");

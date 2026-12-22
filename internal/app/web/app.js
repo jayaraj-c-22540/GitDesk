@@ -1429,6 +1429,9 @@ async function toggleFilePin(path, button) {
 }
 
 function renderFiles(files, preserveSelection) {
+  const clean = files.length === 0;
+  $("#changesSearch").classList.toggle("hidden", clean);
+  $("#changesToolbar").classList.toggle("hidden", clean);
   const conflictCount = files.filter((file) => file.conflicted).length;
   $("#overviewConflicts").textContent = conflictCount;
   $("#changesOverview").classList.toggle("hidden", !conflictCount);
@@ -1480,7 +1483,7 @@ function renderFiles(files, preserveSelection) {
       <div class="status-badges"><button type="button" class="tiny-button icon-only file-pin" data-file-pin="${html(file.path)}" aria-pressed="${pinned}" aria-label="${pinLabel}" title="${pinLabel}">${icon("pin")}</button>${indexChanged ? `<span class="badge staged ${html(file.kind)}" title="Staged changes">${code}</span>` : ""}${workChanged ? `<span class="badge ${html(file.kind)}" title="Working tree changes">${code}</span>` : ""}<button class="tiny-button icon-only" data-file-menu="${html(file.path)}" aria-label="File actions" title="File actions">${icon("more-horizontal")}</button></div>
     </div>` };
           });
-    updateFileRows(list, entries, files, files.length
+    updateFileRows(list, entries, files, !clean
         ? '<div class="tool-empty"><strong>No matching files</strong><p>Adjust the filter or change scope.</p></div>'
         : '<div class="tool-empty"><strong>Working tree is clean</strong><p>There are no local file changes.</p></div>');
     list.scrollTop = Math.min(previousScrollTop, Math.max(0, list.scrollHeight - list.clientHeight));
@@ -4432,7 +4435,7 @@ document.addEventListener("contextmenu", (event) => {
     openFileActions(fileMenu, event);
     return;
   }
-  if (event.target.closest("[data-changes-menu], #fileList")) {
+  if (state.app?.repository?.files.length && event.target.closest("[data-changes-menu], #fileList")) {
     event.preventDefault();
     changesContextMenu(event.clientX, event.clientY);
     return;

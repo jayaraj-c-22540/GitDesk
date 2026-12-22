@@ -224,12 +224,12 @@
               <div class="changes-overview hidden" id="changesOverview">
                 <button type="button" class="overview-chip conflict" id="overviewConflictChip" aria-pressed="false" aria-controls="fileList"><b id="overviewConflicts">0</b><span>Conflicts</span></button>
               </div>
-              <div class="file-search">
+              <div class="file-search hidden" id="changesSearch">
                 <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-search"></use></svg>
                 <input id="fileFilter" placeholder="Filter changed files" autocomplete="off" />
                 <button class="clear-filter icon-button hidden" id="clearFileFilter" aria-label="Clear file filter"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-x"></use></svg></button>
               </div>
-              <div class="file-toolbar" data-changes-menu>
+              <div class="file-toolbar hidden" id="changesToolbar" data-changes-menu>
                 <button
                   type="button"
                   class="check-row bulk-stage-toggle stage-toggle stage-none"
