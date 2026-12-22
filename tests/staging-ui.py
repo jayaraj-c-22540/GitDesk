@@ -166,11 +166,24 @@ def wait_for_row_state(page: Page, path: str, expected: str, timeout: int = 10_0
 
 
 def wait_for_scope(page: Page, scope: str) -> None:
-    page.locator(f'[data-file-scope="{scope}"]').click()
-    page.wait_for_function(
-        "scope => document.querySelector(`[data-file-scope=\"${scope}\"]`)?.classList.contains('active')",
-        arg=scope,
-    )
+    button = page.locator("#cycleFileScope")
+    if button.get_attribute("data-scope") == scope:
+        return
+    for _ in range(3):
+        previous = button.get_attribute("data-scope")
+        button.click()
+        page.wait_for_function(
+            "previous => document.querySelector('#cycleFileScope').dataset.scope !== previous",
+            arg=previous,
+        )
+        active = button.get_attribute("data-scope")
+        label = "working" if active == "unstaged" else active
+        page.locator("#toastStack .toast").last.get_by_text(
+            f"Showing {label} changes", exact=True
+        ).wait_for()
+        if active == scope:
+            return
+    raise AssertionError(f"Could not cycle to the {scope} changes filter")
 
 
 def assert_row_visible(page: Page, path: str, expected: bool) -> None:

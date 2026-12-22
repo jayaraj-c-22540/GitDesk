@@ -4909,17 +4909,8 @@ input[type="checkbox"]:disabled {
   background: var(--panel-2);
   font-size: 11px;
 }
-.branch-stash-banner > div {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
 .branch-stash-banner strong {
   color: var(--text);
-}
-.branch-stash-banner small {
-  color: var(--muted);
 }
 
 .branch-switch-copy {

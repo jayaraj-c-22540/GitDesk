@@ -151,6 +151,148 @@ async function launch() {
   await page.goto(url);
   await ready();
 }
+async function verifyRepositoryManager(repo, remote) {
+  const manager = page.locator("#repositoryManager");
+  const manage = async () => {
+    await page.locator('[data-command="repository-picker"]').click();
+    await page.locator('#popover [data-command="manage-repositories"]').click();
+  };
+  const filter = manager.getByRole("searchbox", { name: "Search repositories" });
+  const repository = (name) => manager.getByRole("listitem").filter({ hasText: name });
+  const destination = path.join(root, "manager clone");
+
+  await manage();
+  await manager.getByText("Open, clone, or create a repository to add it here.").waitFor();
+  await manager.getByRole("button", { name: "Open repository", exact: true }).click();
+  await submit({ path: repo });
+  await manager.waitFor({ state: "hidden" });
+  await page.locator("#mainView").waitFor();
+
+  await manage();
+  await repository("main repository").getByText("Current", { exact: true }).waitFor();
+  for (const bar of [".app-header", "#repositoryBar", ".status-bar"]) {
+    assert(await page.locator(bar).isVisible());
+  }
+  assert.deepEqual(
+    (await page.locator(".menu-bar button:visible").allTextContents()).map((label) => label.trim()),
+    ["File", "Edit", "View", "Repository", "Branch", "Help"],
+  );
+  assert(await page.locator("#syncButton").evaluate((button) => button.inert));
+  await page.locator('[data-menu="help"]').click();
+  assert(await page.locator('#popover [data-command="about"]').isVisible());
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  assert(await page.locator('#commandItems [data-command="pull-options"]').isDisabled());
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+Shift+p");
+  assert(!(await page.locator("#modalLayer").isVisible()));
+
+  await manager.getByRole("button", { name: "Clone repository", exact: true }).click();
+  await submit({ URL: `file://${remote}`, Path: destination, Branch: "main" });
+  await manager.waitFor({ state: "hidden" });
+
+  await manage();
+  await filter.fill("missing repository");
+  await manager.getByText("No repositories match your search.").waitFor();
+  await filter.fill("MAIN REPOSITORY");
+  assert.equal(await manager.getByRole("listitem").count(), 1);
+  await repository("main repository").getByRole("button", { name: "Open (main repository)", exact: true }).click();
+  await manager.waitFor({ state: "hidden" });
+  await ready();
+  assert.equal(await page.locator("#repositoryName").textContent(), "main repository");
+  assert(!(await page.locator("#syncButton").evaluate((button) => button.inert)));
+  assert(await page.locator("#syncButton").isEnabled());
+  assert(await page.locator("#syncButton").isVisible());
+  await page.locator(".status-bar").waitFor();
+
+  await manage();
+  await repository("manager clone").getByRole("button", { name: "Remove manager clone from list" }).click();
+  await repository("manager clone").waitFor({ state: "detached" });
+  await repository("main repository").getByRole("button", { name: "Remove main repository from list" }).click();
+  await manager.getByText("Open, clone, or create a repository to add it here.").waitFor();
+  await manager.getByRole("button", { name: "Back to welcome" }).click();
+  await page.locator("#welcome").waitFor();
+  assert.equal(git(destination, "branch", "--show-current"), "main");
+  assert.equal(git(repo, "branch", "--show-current"), "main");
+  assert.deepEqual(errors, []);
+}
+
+async function verifyBranchStashList(repo) {
+  const tracked = "file with spaces.txt";
+  const panel = page.locator("#branchStashPanel");
+  const cards = panel.locator(".branch-stash-card");
+  git(repo, "branch", "qa/other");
+  write(repo, tracked, "LIVE OTHER\n");
+  git(repo, "add", tracked);
+  write(repo, "saved untracked.txt", "leave on main\n");
+  await refresh();
+
+  await page.locator('[data-command="branch-picker"]').click();
+  await page.locator('[data-switch-branch="qa/other"]').click();
+  await page.locator("#leaveBranchChanges").click();
+  await ready();
+  await page.locator("#modalLayer").waitFor({ state: "hidden" });
+  assert.equal(git(repo, "branch", "--show-current"), "qa/other");
+  assert.equal(git(repo, "status", "--porcelain"), "");
+  await action("branch-switch", { ref: "main" });
+  await refresh();
+
+  write(repo, tracked, "ONE CLICK SAVE\n");
+  await refresh();
+  const toolbar = await page.locator(".file-toolbar").evaluate((node) => {
+    const stage = node.querySelector("#toggleAll").getBoundingClientRect();
+    const stash = node.querySelector("#stashChangesButton").getBoundingClientRect();
+    const filter = node.querySelector("#cycleFileScope").getBoundingClientRect();
+    return {
+      leftGap: stash.left - stage.right,
+      buttonGap: filter.left - stash.right,
+      rightGap: node.getBoundingClientRect().right - filter.right,
+    };
+  });
+  assert(toolbar.leftGap > toolbar.buttonGap, "extra space should be before the Stash and filter controls");
+  assert(toolbar.buttonGap >= 0 && toolbar.buttonGap <= 4, "Stash should sit just before the filter");
+  assert(Math.abs(toolbar.rightGap) < 1, "filter should reach the right edge of the toolbar");
+  await page.locator("#stashChangesButton").click();
+  await ready();
+  assert.equal(git(repo, "branch", "--show-current"), "main");
+  assert.equal(git(repo, "status", "--porcelain"), "");
+  assert.equal(git(repo, "stash", "list").split("\n").length, 2);
+  await page.locator("#branchStashBanner").getByText("This branch has 2 stashes", { exact: true }).waitFor();
+  await page.locator("#viewBranchStashButton").click();
+  await panel.waitFor();
+  assert(!(await page.locator("#changesPanel").isVisible()));
+  assert(!(await page.locator('[data-tab="history"]').isVisible()));
+  assert(!(await page.locator("#commitForm").isVisible()));
+  assert.equal(await cards.count(), 2);
+  await cards.nth(0).getByText("· 1 file", { exact: true }).waitFor();
+  await cards.nth(1).getByText("· 2 files", { exact: true }).waitFor();
+
+  const originalOID = await cards.nth(1).getAttribute("data-stash-oid");
+  const stale = await request("/api/action", {
+    name: "branch-stash-discard", ref: "stash@{0}", options: { stashOID: originalOID },
+  });
+  assert.match(stale.error, /stash list changed/);
+  await cards.nth(0).click();
+  await page.waitForFunction(() => document.querySelector("#stashDiffView")?.textContent.includes("ONE CLICK SAVE"));
+  await page.locator('[data-branch-stash-action="discard"]').click();
+  await ready();
+  assert.equal(await cards.count(), 1);
+  assert.equal(await cards.first().getAttribute("data-stash-oid"), originalOID);
+  await cards.first().click();
+  await page.locator('[data-branch-stash-file="saved untracked.txt"]').waitFor();
+  await page.locator('[data-branch-stash-action="restore"]').click();
+  await ready();
+  await panel.getByText("This branch has no saved changes.").waitFor();
+  await panel.getByRole("button", { name: "Back to changes" }).click();
+  await page.locator("#changesPanel").waitFor();
+  assert.match(git(repo, "diff", "--cached"), /LIVE OTHER/);
+  assert.equal(fs.readFileSync(path.join(repo, "saved untracked.txt"), "utf8"), "leave on main\n");
+  fs.unlinkSync(path.join(repo, "saved untracked.txt"));
+  await action("unstage", { paths: [tracked] });
+  await refresh();
+  assert.deepEqual(errors, []);
+}
+
 async function measureLargeDiff() {
   const large = fixture("performance repository");
   await open(large);
@@ -665,6 +807,38 @@ async function verifyInterfaceMotion() {
   assert(await page.locator('#modalBody [name="theme"]').isVisible(), "an old submission closed the replacement dialog");
   await page.unroute("**/api/preferences");
   await page.keyboard.press("Escape");
+  const hasEntrance = (button, panel) => page.evaluate(({ button, panel }) => {
+    document.querySelector(button).click();
+    return document.querySelector(panel).getAnimations().some((animation) =>
+      animation.effect.getKeyframes().some((frame) => frame.opacity !== undefined),
+    );
+  }, { button, panel });
+  write(repo, "file with spaces.txt", "scope animation\n");
+  await refresh();
+  const outgoing = await page.evaluate(() => {
+    const list = document.querySelector("#fileList");
+    const row = list.querySelector(".file-row");
+    document.querySelector("#cycleFileScope").click();
+    return row.isConnected && list.inert && list.classList.contains("content-outgoing");
+  });
+  assert(outgoing, "filter removed the previous rows before the transition");
+  await page.waitForFunction(() =>
+    document.querySelector("#cycleFileScope").dataset.scope === "staged" &&
+    !document.querySelector("#fileList").inert);
+  assert.equal(await page.locator("#fileList .file-row").count(), 0);
+  await action("branch-stash-save");
+  await refresh();
+
+  for (const reduced of [false, true]) {
+    await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
+    await page.locator('[data-command="repository-picker"]').click();
+    assert.equal(await hasEntrance('#popover [data-command="manage-repositories"]', "#repositoryManager"), !reduced);
+    assert.equal(await hasEntrance("#repositoryManagerBack", "#mainView"), !reduced);
+    assert.equal(await hasEntrance("#viewBranchStashButton", "#branchStashPanel"), !reduced);
+    assert.equal(await hasEntrance("#backFromBranchStashes", ".sidebar"), !reduced);
+    assert.equal(await hasEntrance("#cycleFileScope", "#fileList"), !reduced);
+  }
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   return { animatedRemoval: true, noninteractiveGhosts: true, stableStagingRows: true, reducedMotion: true, rapidReopen: true };
 }
 
@@ -800,8 +974,8 @@ async function verifyDiffContext() {
   assert.match(await contextRows.first().innerText(), /unchanged row 1$/);
   assert.match(await contextRows.last().innerText(), /unchanged row 32$/);
 
-  await command("stash");
-  await submit({ message: "Context fixture" });
+  await action("stash-save", { message: "Context fixture", includeNew: true });
+  await refresh();
   await command("stashes");
   await page.locator('[data-view-manual-stash]').filter({ hasText: "View & restore" }).first().click();
   await page.locator("#stashDiffView .diff-line.context").last().waitFor();
@@ -1185,6 +1359,15 @@ async function main() {
   git(root, "init", "--bare", remote);
   git(repo, "remote", "add", "origin", remote);
   git(repo, "push", "-u", "origin", "main");
+  if (process.argv.includes("--branch-stashes-only")) {
+    await open(repo);
+    await check("One-click stash and branch switch saves share the same list", () => verifyBranchStashList(repo));
+    return;
+  }
+  if (process.argv.includes("--repository-manager-only")) {
+    await check("Manage recent repositories, search, switch, and remove entries", () => verifyRepositoryManager(repo, remote));
+    return;
+  }
   if (process.argv.includes("--preview")) {
     write(repo, "src/workspace.js", "export const workspace = {\n  theme: \"system\",\n  wrapLines: true,\n};\n");
     git(repo, "add", ".");
@@ -1244,6 +1427,7 @@ async function main() {
     await check("Visible progress for delayed requests with safe cleanup", verifyLoadingProgress);
     return;
   }
+  await check("Manage recent repositories, search, switch, and remove entries", () => verifyRepositoryManager(repo, remote));
 
   await check("Welcome, menus, command palette, shortcuts and About", async () => {
     assert(await page.locator("#welcome").isVisible());
@@ -1335,11 +1519,14 @@ async function main() {
     write(repo, "untracked.txt", "new\n");
     await refresh();
     assert.equal(await row("file with spaces.txt").getAttribute("data-stage-state"), "partial");
-    for (const scope of ["staged", "unstaged"]) {
-      await page.locator(`[data-file-scope="${scope}"]`).click();
+    const scopeButton = page.locator("#cycleFileScope");
+    for (const [scope, label] of [["staged", "staged"], ["unstaged", "working"], ["all", "all"]]) {
+      await scopeButton.click();
+      await page.locator("#toastStack").getByText(`Showing ${label} changes`, { exact: true }).waitFor();
+      assert.equal(await scopeButton.getAttribute("data-scope"), scope);
       assert(await row("file with spaces.txt").isVisible());
+      assert.equal(await row("untracked.txt").isVisible(), scope !== "staged");
     }
-    await page.locator('[data-file-scope="all"]').click();
     await page.locator("#fileFilter").fill("spaces");
     assert.equal(await page.locator(".file-row").count(), 1);
     await page.locator("#toggleAll").click();
@@ -1441,28 +1628,9 @@ async function main() {
     write(repo, "file with spaces.txt", "LIVE OTHER\n");
     await page.waitForFunction(() => document.querySelector("#diffView").textContent.includes("LIVE OTHER"), null, { timeout: 8000 });
   });
-  await check("Branch switch leave/bring choice and saved changes restore", async () => {
-    git(repo, "branch", "qa/other");
-    await refresh();
-    await page.locator('[data-command="branch-picker"]').click();
-    await page.locator('[data-switch-branch="qa/other"]').click();
-    await page.locator('#leaveBranchChanges').click();
-    await ready();
-    await page.locator("#modalLayer").waitFor({ state: "hidden" });
-    assert.equal(git(repo, "status", "--porcelain"), "");
-    await action("branch-switch", { ref: "main" });
-    await refresh();
-    assert(await page.locator('#viewBranchStashButton').isVisible());
-    await page.locator('#viewBranchStashButton').click();
-    await ready();
-    assert.match(await page.locator("#commitDetail").innerText(), /file with spaces/);
-    await page.locator('[data-branch-stash-action="restore"]').click();
-    await ready();
-    assert.match(fs.readFileSync(path.join(repo, "file with spaces.txt"), "utf8"), /LIVE OTHER/);
-  });
+  await check("One-click stash and branch switch saves share the same list", () => verifyBranchStashList(repo));
   await check("Stash save, preview, restore, apply, pop and drop", async () => {
-    await command("stash");
-    await submit({ message: "QA stash" });
+    await action("stash-save", { message: "QA stash", includeNew: true });
     assert.equal(git(repo, "status", "--porcelain"), "");
     await action("stash-apply", { ref: "stash@{0}" });
     assert.match(git(repo, "diff"), /LIVE OTHER/);

@@ -185,6 +185,30 @@
           </div>
         </section>
 
+        <section class="repository-manager hidden" id="repositoryManager" aria-labelledby="repositoryManagerTitle">
+          <div class="repository-manager-inner">
+            <button type="button" class="secondary-button" id="repositoryManagerBack" data-command="close-repository-manager">
+              <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-left"></use></svg>
+              <span id="repositoryManagerBackLabel">Back to workspace</span>
+            </button>
+            <h1 id="repositoryManagerTitle" tabindex="-1">Manage repositories</h1>
+            <div class="repository-manager-actions">
+              <button type="button" class="primary-button" data-command="open-repository">Open repository</button>
+              <button type="button" class="secondary-button" data-command="clone-repository">Clone repository</button>
+              <button type="button" class="secondary-button" data-command="create-repository">Create repository</button>
+            </div>
+            <div class="repository-manager-list-header">
+              <h2>Recent repositories</h2>
+              <div class="file-search">
+                <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-search"></use></svg>
+                <input type="search" id="repositoryManagerFilter" aria-label="Search repositories" placeholder="Search by name or path" autocomplete="off" />
+              </div>
+            </div>
+            <ul class="repository-manager-list" id="repositoryManagerList"></ul>
+            <p class="repository-manager-empty" id="repositoryManagerEmpty" role="status"></p>
+          </div>
+        </section>
+
         <section class="main-view hidden" id="mainView">
           <aside class="sidebar">
             <div class="tabs" role="tablist">
@@ -205,21 +229,16 @@
                 </div>
               </div>
               <div class="branch-stash-banner hidden" id="branchStashBanner">
-                <div>
-                  <strong id="branchStashTitle">Saved changes available</strong>
-                  <small id="branchStashMeta"></small>
-                </div>
-                <button class="secondary-button" id="viewBranchStashButton">View stash</button>
+                <strong id="branchStashTitle"></strong>
+                <button type="button" class="secondary-button" id="viewBranchStashButton"
+                  aria-label="View stashes for this branch" aria-controls="branchStashPanel">View</button>
               </div>
               <button class="compare-strip" data-command="compare">
                 <span>Compare branches</span>
                 <span class="chevron"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-right"></use></svg></span>
               </button>
-              <div class="changes-overview" id="changesOverview">
-                <button class="overview-chip active" data-file-scope="all"><b id="overviewAll">0</b><span>All</span></button>
-                <button class="overview-chip" data-file-scope="staged"><b id="overviewStaged">0</b><span>Staged</span></button>
-                <button class="overview-chip" data-file-scope="unstaged"><b id="overviewUnstaged">0</b><span>Working</span></button>
-                <button class="overview-chip conflict hidden" id="overviewConflictChip" data-file-scope="conflicted"><b id="overviewConflicts">0</b><span>Conflicts</span></button>
+              <div class="changes-overview hidden" id="changesOverview">
+                <button type="button" class="overview-chip conflict" id="overviewConflictChip" aria-pressed="false" aria-controls="fileList"><b id="overviewConflicts">0</b><span>Conflicts</span></button>
               </div>
               <div class="file-search">
                 <svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-search"></use></svg>
@@ -239,7 +258,15 @@
                     id="fileSummary"
                     >0 changed files</span
                   ></button
-                ><button class="tiny-button button-with-icon" data-command="stash"><svg class="icon " aria-hidden="true"><use href="/assets/icons.svg#icon-archive"></use></svg><span>Stash</span></button>
+                >
+                <button type="button" class="tiny-button button-with-icon" id="stashChangesButton" data-command="stash">
+                  <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-archive"></use></svg>
+                  <span>Stash</span>
+                </button>
+                <button type="button" class="tiny-button button-with-icon" id="cycleFileScope" data-scope="all"
+                  aria-controls="fileList" aria-label="Showing all changes. Show staged changes" title="Cycle changes filter">
+                  <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-filter"></use></svg>
+                </button>
               </div>
               <div class="file-list" id="fileList"></div>
               <form class="commit-box" id="commitForm">
@@ -322,6 +349,16 @@
                 Load older commits
               </button>
             </div>
+            <section class="branch-stash-panel hidden" id="branchStashPanel" aria-labelledby="branchStashHeading">
+              <header>
+                <button type="button" class="secondary-button button-with-icon" id="backFromBranchStashes">
+                  <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-left"></use></svg>
+                  Back to changes
+                </button>
+                <h2 id="branchStashHeading">Saved changes</h2>
+              </header>
+              <div class="branch-stash-list" id="branchStashList"></div>
+            </section>
           </aside>
           <div class="pane-resizer sidebar-resizer" data-resizer="sidebar" role="separator" aria-label="Resize repository sidebar" aria-orientation="vertical" tabindex="0"></div>
 

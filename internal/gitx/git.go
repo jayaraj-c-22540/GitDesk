@@ -191,6 +191,7 @@ type TagInfo struct {
 type StashInfo struct {
 	Index   int    `json:"index"`
 	Ref     string `json:"ref"`
+	OID     string `json:"oid"`
 	Subject string `json:"subject"`
 	Date    string `json:"date"`
 	Branch  string `json:"branch,omitempty"`
@@ -638,20 +639,20 @@ func (r Runner) Tags() ([]TagInfo, error) {
 }
 
 func (r Runner) Stashes() ([]StashInfo, error) {
-	out, err := r.Run("stash", "list", "-z", "--format=%gd%x00%gs%x00%cI")
+	out, err := r.Run("stash", "list", "-z", "--format=%gd%x00%gs%x00%cI%x00%H")
 	if err != nil {
 		return []StashInfo{}, nil
 	}
 	items := []StashInfo{}
 	f := strings.Split(out, "\x00")
-	for i := 0; i+2 < len(f); i += 3 {
+	for i := 0; i+3 < len(f); i += 4 {
 		if f[i] == "" {
 			continue
 		}
 		n := strings.TrimSuffix(strings.TrimPrefix(f[i], "stash@{"), "}")
 		idx, _ := strconv.Atoi(n)
 		branch, auto := stashBranch(f[i+1])
-		items = append(items, StashInfo{Index: idx, Ref: f[i], Subject: f[i+1], Date: strings.TrimSpace(f[i+2]), Branch: branch, Auto: auto})
+		items = append(items, StashInfo{Index: idx, Ref: f[i], Subject: f[i+1], Date: strings.TrimSpace(f[i+2]), Branch: branch, Auto: auto, OID: f[i+3]})
 	}
 	return items, nil
 }
@@ -735,7 +736,7 @@ func (r Runner) SwitchBranch(target string, remote bool, mode string) (string, e
 
 	stashed := false
 	if hasChanges && mode == "leave" {
-		if _, err := r.Run("stash", "push", "--include-untracked", "-m", autoStashPrefix+current); err != nil {
+		if _, err := r.saveBranchStash(current); err != nil {
 			return "", fmt.Errorf("save changes for %s: %w", current, err)
 		}
 		stashed = true
@@ -756,6 +757,19 @@ func (r Runner) SwitchBranch(target string, remote bool, mode string) (string, e
 		return "", err
 	}
 	return out, nil
+}
+
+// SaveCurrentBranchStash saves the index and working tree, including untracked files.
+func (r Runner) SaveCurrentBranchStash() (string, error) {
+	branch, err := r.Run("symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		return "", errors.New("saving changes for a branch requires a checked-out branch")
+	}
+	return r.saveBranchStash(strings.TrimSpace(branch))
+}
+
+func (r Runner) saveBranchStash(branch string) (string, error) {
+	return r.Run("stash", "push", "--include-untracked", "-m", autoStashPrefix+branch)
 }
 
 // ManagedBranchStash verifies that ref is a GitDesk branch stash for the

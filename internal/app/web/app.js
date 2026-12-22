@@ -12,6 +12,8 @@ const state = {
   historyAnchor: null,
   selectedRange: null,
   selectedCommitFile: null,
+  branchStashListOpen: false,
+  repositoryManagerOpen: false,
   selectedBranchStash: null,
   selectedBranchStashFile: null,
   currentDiff: "",
@@ -637,6 +639,7 @@ async function mergeWorkingTreeStatus(status, preserveSelection = true) {
   if (!current || !status || status.path !== current.path) return false;
   const headChanged = current.head !== status.head;
   const branchChanged = current.branch !== status.branch;
+  if (branchChanged && state.branchStashListOpen) setBranchStashListVisible(false);
   state.app = {
     ...state.app,
     repository: {
@@ -668,7 +671,7 @@ async function mergeWorkingTreeStatus(status, preserveSelection = true) {
     state.selectedCommitFile = null;
   }
   renderApp(preserveSelection, false);
-  if (state.tab === "changes" && state.selectedFile && preserveSelection)
+  if (state.tab === "changes" && !state.branchStashListOpen && state.selectedFile && preserveSelection)
     await loadDiff(state.selectedFile, true, false);
   return true;
 }
@@ -682,6 +685,7 @@ async function refresh({ quiet = false, preserveSelection = true } = {}) {
     const pathChanged = previous?.path !== repository?.path;
     const branchChanged = previous?.branch !== repository?.branch;
     const headChanged = previous?.head !== repository?.head;
+    if ((pathChanged || branchChanged) && state.branchStashListOpen) setBranchStashListVisible(false);
     state.app = next;
     if (pathChanged) {
       state.selectedFile = null;
@@ -760,13 +764,16 @@ function renderApp(preserveSelection = true, reloadDiff = true) {
   const repo = app?.repository;
   renderGitHubAccount();
   $("#appVersion").textContent = `GitDesk ${app?.version || ""}`;
-  window.gitdeskMotion.setVisible($("#welcome"), !repo);
-  window.gitdeskMotion.setVisible($("#mainView"), !!repo);
+  renderWorkspace();
   $(".branch-selector").disabled = !repo;
   $("#syncButton").disabled = !repo || state.busy;
   renderRecent(app?.recent || []);
+  if (state.repositoryManagerOpen) renderRepositoryManager();
   if (!repo) {
     $("#repositoryName").textContent = "Choose a repository";
+    $("#repositoryName").removeAttribute("title");
+    $(".branch-selector").removeAttribute("title");
+    $("#worktreeSelector").classList.add("hidden");
     $("#branchName").textContent = "—";
     $("#windowTitle").textContent = "No repository selected";
     $("#openRemoteButton").classList.add("hidden");
@@ -807,17 +814,7 @@ function renderApp(preserveSelection = true, reloadDiff = true) {
   const currentTree = worktrees.find((w) => w.path === repo.path);
   $("#worktreeName").textContent = currentTree?.branch || basename(repo.path);
   $("#changeCount").textContent = repo.files.length;
-  $("#overviewAll").textContent = repo.files.length;
-  $("#overviewStaged").textContent = repo.stagedCount || 0;
-  $("#overviewUnstaged").textContent = repo.unstagedCount || 0;
-  $("#overviewConflicts").textContent = repo.conflictCount || 0;
-  $("#overviewConflictChip").classList.toggle(
-    "hidden",
-    !repo.conflictCount,
-  );
-  $$('[data-file-scope]').forEach((chip) =>
-    chip.classList.toggle("active", chip.dataset.fileScope === state.fileScope),
-  );
+  $("#stashChangesButton").disabled = !repo.hasChanges;
   $("#syncSummary").classList.toggle("hidden", !repo.ahead && !repo.behind);
   $("#aheadCount").textContent = repo.ahead ? `↑ ${repo.ahead}` : "";
   $("#behindCount").textContent = repo.behind ? `↓ ${repo.behind}` : "";
@@ -837,7 +834,7 @@ function renderApp(preserveSelection = true, reloadDiff = true) {
   renderOperation(repo.operation, repo.conflictCount || 0);
   renderBranchStashBanner(repo);
   if (state.tab === "history" && !state.history.length) loadHistory(true);
-  if (reloadDiff && state.tab === "changes" && state.selectedFile && preserveSelection)
+  if (reloadDiff && state.tab === "changes" && !state.branchStashListOpen && state.selectedFile && preserveSelection)
     loadDiff(state.selectedFile, true, false);
 }
 
@@ -878,6 +875,58 @@ function updateSyncButton(repo) {
   $("#syncButton").title = `${label} — ${meta}`;
 }
 
+function workspaceRepository() {
+  return state.repositoryManagerOpen ? null : state.app?.repository;
+}
+
+function renderWorkspace() {
+  const hasRepository = !!state.app?.repository;
+  const showManager = state.repositoryManagerOpen;
+  for (const control of $$("#repositoryBar > :not(.repository-selector), #openRemoteButton, .status-bar > [data-command]")) {
+    control.inert = showManager;
+  }
+  window.gitdeskMotion.setVisible($("#welcome"), !showManager && !hasRepository);
+  window.gitdeskMotion.setVisible($("#mainView"), !showManager && hasRepository);
+  window.gitdeskMotion.setVisible($("#repositoryManager"), showManager);
+}
+
+function setRepositoryManagerVisible(visible) {
+  if (state.repositoryManagerOpen === visible) return;
+  state.repositoryManagerOpen = visible;
+  renderWorkspace();
+  if (visible) {
+    closeDrawer();
+    $("#repositoryManagerFilter").value = "";
+    renderRepositoryManager();
+    $("#repositoryManagerTitle").focus();
+  }
+}
+
+function renderRepositoryManager() {
+  const recent = state.app?.recent || [];
+  const current = state.app?.repository?.path;
+  const query = $("#repositoryManagerFilter").value.trim().toLowerCase();
+  const paths = recent.filter((path) => path.toLowerCase().includes(query));
+
+  $("#repositoryManagerBackLabel").textContent =
+    current ? "Back to workspace" : "Back to welcome";
+  $("#repositoryManagerList").innerHTML = paths.map((path) => {
+    const name = html(basename(path));
+    const escapedPath = html(path);
+    const openLabel = path === current ? "Go to workspace" : "Open";
+    return `<li class="tool-card repository-manager-row">
+      ${icon("repository", "selector-icon")}
+      <div class="tool-card-main"><strong>${name}${path === current ? ' <span class="repository-manager-current">Current</span>' : ""}</strong><small title="${escapedPath}">${escapedPath}</small></div>
+      <div class="tool-card-actions">
+        <button type="button" class="secondary-button" data-open-path="${escapedPath}" aria-label="${openLabel} (${name})">${openLabel}</button>
+        <button type="button" class="secondary-button" data-remove-path="${escapedPath}" aria-label="Remove ${name} from list">Remove from list</button>
+      </div>
+    </li>`;
+  }).join("");
+  $("#repositoryManagerEmpty").textContent = paths.length ? "" :
+    recent.length ? "No repositories match your search." : "Open, clone, or create a repository to add it here.";
+}
+
 function renderRecent(items) {
   $("#recentBlock").classList.toggle("hidden", !items.length);
   $("#recentList").innerHTML = items
@@ -902,29 +951,73 @@ function renderOperation(operation, conflicts = 0) {
       : "";
 }
 
-function currentBranchStashes(repo = state.app?.repository) {
-  if (!repo || !repo.branch || repo.branch === "(detached)") return [];
-  return (repo.stashes || []).filter(
-    (stash) => stash.auto && stash.branch === repo.branch,
-  );
+function renderBranchStashBanner(repo) {
+  const stashes = repo.branch === "(detached)" ? [] :
+    (repo.stashes || []).filter((stash) => stash.branch === repo.branch);
+  $("#branchStashBanner").classList.toggle("hidden", !stashes.length);
+  $("#branchStashTitle").textContent =
+    `This branch has ${stashes.length} ${stashes.length === 1 ? "stash" : "stashes"}`;
+  if (state.branchStashListOpen) renderBranchStashList(repo, stashes);
 }
 
-function renderBranchStashBanner(repo) {
-  const banner = $("#branchStashBanner");
-  if (!banner) return;
-  const stashes = currentBranchStashes(repo);
-  banner.classList.toggle("hidden", !stashes.length);
-  if (!stashes.length) return;
-  const newest = stashes[0];
-  $("#branchStashTitle").textContent =
-    stashes.length === 1
-      ? "Saved changes are available for this branch"
-      : `${stashes.length} saved change sets are available for this branch`;
-  $("#branchStashMeta").textContent =
-    "The working tree stays clean until you choose Restore.";
-  const button = $("#viewBranchStashButton");
-  button.dataset.ref = newest.ref;
-  button.textContent = stashes.length === 1 ? "View stash" : "View latest stash";
+function setBranchStashListVisible(visible) {
+  state.branchStashListOpen = visible;
+  $("#branchStashPanel").classList.toggle("hidden", !visible);
+  $(".sidebar").classList.toggle("show-branch-stashes", visible);
+  state.selectedBranchStash = null;
+  state.selectedBranchStashFile = null;
+  delete $("#branchStashList").dataset.stashes;
+  clearWorkingTreeContent();
+  if (visible) {
+    renderBranchStashBanner(state.app.repository);
+    $("#backFromBranchStashes").focus();
+    restartMotion($("#branchStashPanel"));
+    restartMotion($("#emptyContent"));
+  } else {
+    restartMotion($(".sidebar"));
+  }
+}
+
+function renderBranchStashList(repo, stashes) {
+  const list = $("#branchStashList");
+  const key = JSON.stringify([repo.path, repo.branch, stashes.map(({ ref, oid }) => [ref, oid])]);
+  if (list.dataset.stashes === key) return;
+  list.dataset.stashes = key;
+
+  const selected = state.selectedBranchStash;
+  if (selected && !stashes.some(({ ref, oid }) => ref === selected.ref && oid === selected.oid)) {
+    state.selectedBranchStash = null;
+    state.selectedBranchStashFile = null;
+    clearWorkingTreeContent();
+  }
+  list.innerHTML = stashes.length ? stashes.map((stash) =>
+    `<button type="button" class="tool-card branch-stash-card" data-${stash.auto ? "view-branch" : "view-manual"}-stash
+      data-ref="${html(stash.ref)}" data-stash-oid="${html(stash.oid)}" aria-pressed="${stash.ref === state.selectedBranchStash?.ref}">
+      ${icon("archive", "selector-icon")}
+      <span class="tool-card-main">
+        <strong>${html(stash.auto ? stash.ref : stash.subject)}</strong>
+        <small>${html(new Date(stash.date).toLocaleString())}<span data-stash-count></span></small>
+      </span>
+      ${icon("chevron-right")}
+    </button>`,
+  ).join("") : '<div class="tool-empty">This branch has no saved changes.</div>';
+
+  if (stashes.length) {
+    api("/api/action", {
+      method: "POST", body: { name: "branch-stash-counts" }, loading: false,
+    }).then(({ output }) => {
+      if (!state.branchStashListOpen || list.dataset.stashes !== key) return;
+      const counts = JSON.parse(output);
+      $$(".branch-stash-card", list).forEach((card) => {
+        const count = counts[card.dataset.stashOid];
+        if (Number.isInteger(count)) {
+          $("[data-stash-count]", card).textContent = ` · ${count} ${count === 1 ? "file" : "files"}`;
+        }
+      });
+    }).catch(() => {
+      // A file count is optional. Opening the stash still shows its files.
+    });
+  }
 }
 
 function parseStashFiles(output = "") {
@@ -952,7 +1045,7 @@ async function showBranchStashFile(ref, path) {
   const target = $("#stashDiffView");
   const request = beginContentRequest(`Loading ${path}…`, target);
   try {
-    const data = await readStashDiff(ref, path, state.selectedBranchStash?.auto);
+    const data = await readStashDiff(ref, path, state.selectedBranchStash);
     if (request !== state.diffLoadSequence || target !== $("#stashDiffView")) return;
     renderBranchStashFile(path, data, target);
     finishContentMotion(target, true);
@@ -966,10 +1059,13 @@ async function showBranchStashFile(ref, path) {
   }
 }
 
-function readStashDiff(ref, path, auto) {
+function readStashDiff(ref, path, stash) {
   return api("/api/action", {
     method: "POST",
-    body: { name: auto ? "branch-stash-file-preview" : "stash-file-preview", ref, path, options: { context: state.diffContext } },
+    body: {
+      name: stash?.auto ? "branch-stash-file-preview" : "stash-file-preview",
+      ref, path, options: { context: state.diffContext, stashOID: stash?.oid },
+    },
   });
 }
 
@@ -990,18 +1086,22 @@ async function showBranchStashPreview(ref) {
   if (!ref) return false;
   const repo = state.app?.repository;
   const stash = (repo?.stashes || []).find((item) => item.ref === ref);
+  if (!stash) return false;
   const request = beginContentRequest("Loading saved changes…", visibleDiff()?.node || visibleContent());
   try {
     const data = await api("/api/action", {
       method: "POST",
-      body: { name: stash?.auto ? "branch-stash-files" : "stash-files", ref },
+      body: { name: stash.auto ? "branch-stash-files" : "stash-files", ref, options: { stashOID: stash.oid } },
     });
-    if (request !== state.diffLoadSequence) return false;
+    if (request !== state.diffLoadSequence ||
+        repo.path !== state.app?.repository?.path ||
+        !state.app.repository.stashes.some((item) => item.ref === ref && item.oid === stash.oid)) return false;
     const files = parseStashFiles(data.output || "");
     const firstPath = files[0]?.path;
     const previousDiff = visibleDiff();
     state.selectedBranchStash = {
       ref,
+      oid: stash.oid,
       branch: stash?.branch || repo?.branch || "branch",
       date: stash?.date || "",
       subject: stash?.subject || "",
@@ -1009,6 +1109,9 @@ async function showBranchStashPreview(ref) {
       files,
     };
     state.selectedBranchStashFile = null;
+    $$(".branch-stash-card").forEach((card) =>
+      card.setAttribute("aria-pressed", String(card.dataset.ref === ref)),
+    );
     closeDrawer();
     closeModal();
     $("#emptyContent").classList.add("hidden");
@@ -1020,6 +1123,7 @@ async function showBranchStashPreview(ref) {
     $("#partialStageButton").classList.add("hidden");
     $("#lineStageBar")?.classList.add("hidden");
     $("#stageModeButton").classList.add("hidden");
+    $("#toggleCommitPaneButton").classList.add("hidden");
     $("#contentTitle").textContent = "Saved changes";
     $("#contentSubtitle").textContent = `${state.selectedBranchStash.branch} · ${files.length} changed ${files.length === 1 ? "file" : "files"}`;
     $("#contentKind").className = "status-dot modified";
@@ -1099,7 +1203,9 @@ function clearWorkingTreeContent() {
   $("#lineStageBar")?.classList.add("hidden");
   $("#stageModeButton").classList.add("hidden");
   $("#toggleCommitPaneButton").classList.add("hidden");
-  $("#contentTitle").textContent = "Select a file";
+  $("#contentTitle").textContent = state.branchStashListOpen ? "Saved changes" : "Select a file";
+  $("#emptyContent h2").textContent = state.branchStashListOpen ? "Select a stash to review" : "Select a file to review";
+  $("#emptyContent p").classList.toggle("hidden", state.branchStashListOpen);
   $("#contentSubtitle").textContent = "";
   $("#contentKind").className = "status-dot modified";
   $("#diffStats").textContent = "";
@@ -1115,10 +1221,15 @@ const fileRowMarkup = new WeakMap();
 const fileListContexts = new WeakMap();
 
 function updateFileRows(list, entries, files, emptyMarkup) {
-  const context = { repository: state.app?.repository?.path || "", filter: JSON.stringify([state.fileScope, state.fileFilter]) };
+  const context = {
+    repository: state.app?.repository?.path || "",
+    scope: state.fileScope,
+    query: state.fileFilter,
+  };
   const previous = fileListContexts.get(list);
   const changedRepository = previous?.repository !== context.repository;
-  const changedFilter = previous?.filter !== context.filter;
+  const changedScope = !!previous && previous.scope !== context.scope;
+  const changedFilter = changedScope || previous?.query !== context.query;
   fileListContexts.set(list, context);
   if (changedRepository) {
     window.gitdeskMotion.cancel(list);
@@ -1179,16 +1290,81 @@ function updateFileRows(list, entries, files, emptyMarkup) {
       const notice = template.content.firstElementChild;
       notice.dataset.emptyKind = kind;
       list.append(notice);
-      window.gitdeskMotion.enter(notice);
+      if (!changedScope) window.gitdeskMotion.enter(notice);
     }
   }
-  if (added.length && !changedFilter) {
-    if (added.length === 1) window.gitdeskMotion.enter(added[0]);
-    else window.gitdeskMotion.enter(list);
-  } else if (changedRepository && added.length) window.gitdeskMotion.enter(list);
+  if (changedRepository && added.length) {
+    window.gitdeskMotion.enter(list);
+  } else if (added.length && !changedFilter) {
+    window.gitdeskMotion.enter(added.length === 1 ? added[0] : list);
+  }
+}
+
+const fileScopes = {
+  all: { label: "All", next: "staged" },
+  staged: { label: "Staged", next: "unstaged" },
+  unstaged: { label: "Working", next: "all" },
+  conflicted: { label: "Conflicted", next: "staged" },
+};
+
+let pendingFileScope;
+
+function changeFileScope(scope, notify = false) {
+  const list = $("#fileList");
+  const { path, branch } = state.app.repository;
+  const motion = window.gitdeskMotion;
+  const pending = pendingFileScope;
+
+  if (pending?.path === path && pending.branch === branch) {
+    pending.scope = scope;
+    pending.notify = notify;
+    return;
+  }
+
+  const transition = { path, branch, scope, notify };
+  const replace = () => {
+    if (pendingFileScope !== transition) return;
+    pendingFileScope = null;
+    const repo = state.app?.repository;
+    if (repo?.path !== path || repo.branch !== branch || state.fileScope === transition.scope) {
+      motion.finishContentChange(list);
+      return;
+    }
+    state.fileScope = transition.scope;
+    renderFiles(repo.files, true);
+    motion.finishContentChange(list, true);
+    if (transition.notify) toast(`Showing ${fileScopes[state.fileScope].label.toLowerCase()} changes`);
+  };
+
+  pendingFileScope = transition;
+  if (motion.reduced) {
+    replace();
+  } else {
+    motion.beginContentChange(list);
+    setTimeout(replace, 85);
+  }
+}
+
+function renderFileScope() {
+  const { label, next } = fileScopes[state.fileScope];
+  const button = $("#cycleFileScope");
+  button.dataset.scope = state.fileScope;
+  button.setAttribute("aria-label",
+    `Showing ${label.toLowerCase()} changes. Show ${fileScopes[next].label.toLowerCase()} changes`);
+
+  const conflictButton = $("#overviewConflictChip");
+  const conflictsOnly = state.fileScope === "conflicted";
+  conflictButton.classList.toggle("active", conflictsOnly);
+  conflictButton.setAttribute("aria-pressed", String(conflictsOnly));
 }
 
 function renderFiles(files, preserveSelection) {
+  const conflictCount = files.filter((file) => file.conflicted).length;
+  $("#overviewConflicts").textContent = conflictCount;
+  $("#changesOverview").classList.toggle("hidden", !conflictCount);
+  if (!conflictCount && state.fileScope === "conflicted") state.fileScope = "all";
+  renderFileScope();
+
   const query = state.fileFilter.trim().toLowerCase();
   const filtered = visibleChangedFiles(files);
   const list = $("#fileList");
@@ -1212,7 +1388,7 @@ function renderFiles(files, preserveSelection) {
       ...(selectedView ? { view: selectedView } : {}),
     };
   }
-  if ((selectionRemoved || !preserveSelection) && state.tab === "changes") clearWorkingTreeContent();
+  if ((selectionRemoved || !preserveSelection) && state.tab === "changes" && !state.branchStashListOpen) clearWorkingTreeContent();
 
   $("#fileSummary").textContent = query || state.fileScope !== "all"
     ? `${filtered.length} of ${files.length} changed ${files.length === 1 ? "file" : "files"}`
@@ -2626,7 +2802,7 @@ function repositoryPopover(anchor) {
   const recent = state.app?.recent || [];
   openPopover(
     anchor,
-    `<div class="popover-section">Repositories</div>${recent.map((path) => `<button class="popover-item" data-open-path="${html(path)}">${icon("repository", "selector-icon")}<span><strong>${html(basename(path))}</strong><small>${html(path)}</small></span>${path === state.app?.repository?.path ? `<span class="checkmark">${icon("check")}</span>` : ""}</button>`).join("")}<div class="popover-divider"></div><button class="popover-item" data-command="open-repository">Open repository…</button><button class="popover-item" data-command="clone-repository">Clone repository…</button><button class="popover-item" data-command="create-repository">Create repository…</button>`,
+    `<div class="popover-section">Repositories</div>${recent.map((path) => `<button class="popover-item" data-open-path="${html(path)}">${icon("repository", "selector-icon")}<span><strong>${html(basename(path))}</strong><small>${html(path)}</small></span>${path === state.app?.repository?.path ? `<span class="checkmark">${icon("check")}</span>` : ""}</button>`).join("")}<div class="popover-divider"></div><button class="popover-item" data-command="manage-repositories">Manage repositories</button><button class="popover-item" data-command="open-repository">Open repository…</button><button class="popover-item" data-command="clone-repository">Clone repository…</button><button class="popover-item" data-command="create-repository">Create repository…</button>`,
   );
 }
 
@@ -2652,6 +2828,7 @@ function applicationMenu(anchor, type) {
       ["create-repository", "New repository…", "Ctrl+N"],
       ["open-repository", "Open repository…", "Ctrl+O"],
       ["clone-repository", "Clone repository…", "Ctrl+Shift+O"],
+      ["manage-repositories", "Manage repositories", ""],
       ["-"],
       ["open-folder", "Show in file manager", "Ctrl+Shift+F"],
       ["open-terminal", "Open in terminal", "Ctrl+`"],
@@ -2716,13 +2893,14 @@ function applicationMenu(anchor, type) {
     "create-repository",
     "open-repository",
     "clone-repository",
+    "manage-repositories",
     "palette",
     "settings",
     "shortcut-help",
     "github-account",
     "about",
   ]);
-  const repo = state.app?.repository;
+  const repo = workspaceRepository();
   openPopover(
     anchor,
     items
@@ -2821,10 +2999,10 @@ function githubAccountDialog() {
   if (!account.available) {
     body = `<div class="account-dialog"><span class="account-avatar large-account">GH</span><div><h3>GitHub CLI is not installed</h3><p>GitDesk uses the official <code>gh</code> command for account-aware repository, pull-request, issue, and checks workflows.</p></div></div><div class="command-notice"><code>sudo apt install gh</code><button type="button" class="secondary-button" data-copy-value="sudo apt install gh">Copy</button></div>`;
   } else if (!account.authenticated) {
-    body = `<div class="account-dialog"><span class="account-avatar large-account">GH</span><div><h3>Sign in to GitHub</h3><p>Authenticate GitHub CLI, then press F5 to refresh the account state.</p></div></div><div class="command-notice"><code>gh auth login</code><button type="button" class="secondary-button" data-copy-value="gh auth login">Copy</button></div>${state.app?.repository ? '<button type="button" class="secondary-button" data-command="open-terminal">Open repository terminal</button>' : ""}`;
+    body = `<div class="account-dialog"><span class="account-avatar large-account">GH</span><div><h3>Sign in to GitHub</h3><p>Authenticate GitHub CLI, then press F5 to refresh the account state.</p></div></div><div class="command-notice"><code>gh auth login</code><button type="button" class="secondary-button" data-copy-value="gh auth login">Copy</button></div>${workspaceRepository() ? '<button type="button" class="secondary-button" data-command="open-terminal">Open repository terminal</button>' : ""}`;
   } else {
     const name = account.name || account.login;
-    body = `<div class="account-dialog connected"><span class="account-avatar large-account">${html(initials(name))}</span><div><p class="eyebrow">GITHUB CONNECTED</p><h3>${html(name)}</h3><p>@${html(account.login)} · GitHub CLI authentication is available to this repository.</p></div></div><div class="account-capabilities"><button type="button" data-command="clone-repository"><strong>Clone a repository</strong><small>Browse repositories from your account.</small></button><button type="button" data-command="pull-requests" ${state.app?.repository ? "" : "disabled"}><strong>Pull requests</strong><small>Review branches and check status.</small></button>${state.app?.repository ? '<button type="button" data-command="new-issue"><strong>Create an issue</strong><small>Open an issue from the current repository.</small></button>' : ""}</div>`;
+    body = `<div class="account-dialog connected"><span class="account-avatar large-account">${html(initials(name))}</span><div><p class="eyebrow">GITHUB CONNECTED</p><h3>${html(name)}</h3><p>@${html(account.login)} · GitHub CLI authentication is available to this repository.</p></div></div><div class="account-capabilities"><button type="button" data-command="clone-repository"><strong>Clone a repository</strong><small>Browse repositories from your account.</small></button><button type="button" data-command="pull-requests" ${workspaceRepository() ? "" : "disabled"}><strong>Pull requests</strong><small>Review branches and check status.</small></button>${workspaceRepository() ? '<button type="button" data-command="new-issue"><strong>Create an issue</strong><small>Open an issue from the current repository.</small></button>' : ""}</div>`;
   }
   showModal({
     title: account.authenticated ? "GitHub account" : "Connect GitHub",
@@ -2944,6 +3122,7 @@ async function openPath(path) {
     state.history = [];
     state.selectedFile = null;
     await refresh({ quiet: true, preserveSelection: false });
+    setRepositoryManagerVisible(false);
     toast("Repository opened", path);
     return true;
   } catch (error) {
@@ -2985,6 +3164,7 @@ const dialogs = {
           });
           state.history = [];
           await refresh({ quiet: true, preserveSelection: false });
+          setRepositoryManagerVisible(false);
           toast("Repository cloned", v.Path);
           return true;
         } catch (e) {
@@ -3021,6 +3201,7 @@ const dialogs = {
           });
           state.history = [];
           await refresh({ quiet: true, preserveSelection: false });
+          setRepositoryManagerVisible(false);
           toast("Repository created", v.name);
           return true;
         } catch (e) {
@@ -3076,23 +3257,6 @@ const dialogs = {
       body: `<div class="notice warning">Rebase rewrites commits. Avoid rebasing shared history unless your team expects it.</div><form class="form-grid">${field("ref", "Rebase onto", "", { required: true })}</form>`,
       submit: "Start rebase",
       onSubmit: (v) => perform("rebase", v, "Rebase completed"),
-    });
-  },
-  stash() {
-    showModal({
-      title: "Stash local changes",
-      body: `<form class="form-grid">${field("message", "Description", "Work in progress")}<label><input type="checkbox" name="includeNew" value="true" checked> Include untracked files</label><label><input type="checkbox" name="keepIndex" value="true"> Keep staged changes in the working tree</label></form>`,
-      submit: "Stash changes",
-      onSubmit: (v) =>
-        perform(
-          "stash-save",
-          {
-            message: v.message,
-            includeNew: v.includeNew === "true",
-            keepIndex: v.keepIndex === "true",
-          },
-          "Changes stashed",
-        ),
     });
   },
   cherryPick(ref = "") {
@@ -3333,6 +3497,11 @@ const commands = {
     }),
   "update-default": () => updateFromDefaultDialog(),
   "preview-pr": () => previewPullRequest(),
+  "manage-repositories": () => setRepositoryManagerVisible(true),
+  "close-repository-manager": () => {
+    setRepositoryManagerVisible(false);
+    $('[data-command="repository-picker"]').focus();
+  },
   "open-repository": () => dialogs.openRepository(),
   "clone-repository": () => dialogs.cloneRepository(),
   "create-repository": () => dialogs.createRepository(),
@@ -3341,7 +3510,17 @@ const commands = {
   "delete-branch": () => dialogs.deleteBranch(),
   merge: () => dialogs.merge(),
   rebase: () => dialogs.rebase(),
-  stash: () => dialogs.stash(),
+  stash: () => {
+    const repo = state.app?.repository;
+    if (!repo?.hasChanges) {
+      toast("No changes to stash");
+      return;
+    }
+    if (repo.branch === "(detached)") {
+      return perform("stash-save", { includeNew: true }, "Changes stashed");
+    }
+    return perform("branch-stash-save", {}, `Changes saved for ${repo.branch}`);
+  },
   settings: () => dialogs.settings(),
   about: () =>
     showModal({
@@ -3727,6 +3906,7 @@ function commandPalette(anchor) {
   const entries = [
     ["open-repository", "Open repository"],
     ["clone-repository", "Clone repository"],
+    ["manage-repositories", "Manage repositories"],
     ["create-repository", "Create repository"],
     ["refresh", "Refresh repository"],
     ["repository-lock", "Inspect repository lock"],
@@ -3760,12 +3940,13 @@ function commandPalette(anchor) {
   const independent = new Set([
     "open-repository",
     "clone-repository",
+    "manage-repositories",
     "create-repository",
     "github-account",
     "shortcut-help",
     "settings",
   ]);
-  const hasRepository = !!state.app?.repository;
+  const hasRepository = !!workspaceRepository();
   openPopover(
     anchor,
     `<div class="popover-search"><input id="commandFilter" placeholder="Type a command"></div><div id="commandItems">${entries.map(([id, label]) => `<button class="popover-item" data-command="${id}" data-filter-value="${label.toLowerCase()}" ${!hasRepository && !independent.has(id) ? "disabled" : ""}>${html(label)}</button>`).join("")}</div>`,
@@ -3875,30 +4056,42 @@ document.addEventListener("click", async (event) => {
   const open = event.target.closest("[data-open-path]");
   if (open) {
     event.preventDefault();
-    openPath(open.dataset.openPath);
+    if (state.busy) return;
+    if (open.closest("#repositoryManager") && open.dataset.openPath === state.app?.repository?.path) {
+      commands["close-repository-manager"]();
+    } else {
+      await openPath(open.dataset.openPath);
+    }
     return;
   }
   const remove = event.target.closest("[data-remove-path]");
   if (remove) {
     event.stopPropagation();
+    if (state.busy) return;
+    const inManager = !!remove.closest("#repositoryManager");
+    setBusy(true, "Removing repository from list…");
     try {
       await api("/api/repositories/remove", {
         method: "POST",
         body: { path: remove.dataset.removePath },
       });
       await refresh({ quiet: true });
+      if (inManager) $("#repositoryManagerFilter").focus();
     } catch (error) {
       toast("Could not remove repository", error.message, "error");
+    } finally {
+      setBusy(false);
     }
     return;
   }
-  const fileScope = event.target.closest("[data-file-scope]");
-  if (fileScope) {
-    state.fileScope = fileScope.dataset.fileScope || "all";
-    $$('[data-file-scope]').forEach((chip) =>
-      chip.classList.toggle("active", chip === fileScope),
-    );
-    renderFiles(state.app?.repository?.files || [], true);
+  if (event.target.closest("#cycleFileScope")) {
+    const scope = pendingFileScope?.scope ?? state.fileScope;
+    changeFileScope(fileScopes[scope].next, true);
+    return;
+  }
+  if (event.target.closest("#overviewConflictChip")) {
+    const scope = pendingFileScope?.scope ?? state.fileScope;
+    changeFileScope(scope === "conflicted" ? "all" : "conflicted");
     return;
   }
   if (event.target.closest("#clearFileFilter")) {
@@ -3996,7 +4189,18 @@ document.addEventListener("click", async (event) => {
     else await perform("branch-switch", { ref: target }, "Branch switched");
     return;
   }
-  const branchStash = event.target.closest("#viewBranchStashButton,[data-view-branch-stash]");
+  if (event.target.closest("#viewBranchStashButton")) {
+    setBranchStashListVisible(true);
+    return;
+  }
+  if (event.target.closest("#backFromBranchStashes")) {
+    $('[data-tab="changes"]').click();
+    const view = $("#viewBranchStashButton");
+    if (!$("#branchStashBanner").classList.contains("hidden")) view.focus();
+    else $('[data-tab="changes"]').focus();
+    return;
+  }
+  const branchStash = event.target.closest("[data-view-branch-stash]");
   if (branchStash) {
     await showBranchStashPreview(branchStash.dataset.ref);
     return;
@@ -4011,39 +4215,26 @@ document.addEventListener("click", async (event) => {
     await showBranchStashFile(branchStashFile.dataset.ref, branchStashFile.dataset.branchStashFile);
     return;
   }
-  const branchStashAction = event.target.closest("[data-branch-stash-action]");
-  if (branchStashAction) {
-    const ref = branchStashAction.dataset.ref;
-    const action = branchStashAction.dataset.branchStashAction;
-    if (action === "discard" && !confirm("Permanently discard these saved changes?")) return;
-    const ok = await perform(
-      action === "restore" ? "branch-stash-restore" : "branch-stash-discard",
-      { ref },
-      action === "restore" ? "Saved changes restored" : "Saved changes discarded",
-    );
+  const stashAction = event.target.closest("[data-branch-stash-action],[data-manual-stash-action]");
+  if (stashAction) {
+    const { ref, branchStashAction, manualStashAction } = stashAction.dataset;
+    const restore = (branchStashAction || manualStashAction) === "restore";
+    if (!restore && !confirm("Permanently discard this stash?")) return;
+    const action = branchStashAction
+      ? (restore ? "branch-stash-restore" : "branch-stash-discard")
+      : (restore ? "stash-restore" : "stash-drop");
+    const ok = await perform(action, {
+      ref, options: { stashOID: state.selectedBranchStash?.oid },
+    }, restore ? "Saved changes restored" : "Stash discarded");
     if (ok) {
       state.selectedBranchStash = null;
       state.selectedBranchStashFile = null;
       clearWorkingTreeContent();
-      if (state.app?.repository?.files?.length) renderFiles(state.app.repository.files, false);
-    }
-    return;
-  }
-  const manualStashAction = event.target.closest("[data-manual-stash-action]");
-  if (manualStashAction) {
-    const ref = manualStashAction.dataset.ref;
-    const action = manualStashAction.dataset.manualStashAction;
-    if (action === "discard" && !confirm("Permanently discard this stash?")) return;
-    const ok = await perform(
-      action === "restore" ? "stash-restore" : "stash-drop",
-      { ref },
-      action === "restore" ? "Stashed changes restored" : "Stash discarded",
-    );
-    if (ok) {
-      state.selectedBranchStash = null;
-      state.selectedBranchStashFile = null;
-      clearWorkingTreeContent();
-      if (state.app?.repository?.files?.length) renderFiles(state.app.repository.files, false);
+      if (state.branchStashListOpen) {
+        ($(".branch-stash-card") || $("#backFromBranchStashes")).focus();
+      } else if (state.app?.repository?.files?.length) {
+        renderFiles(state.app.repository.files, false);
+      }
     }
     return;
   }
@@ -4051,7 +4242,7 @@ document.addEventListener("click", async (event) => {
   if (bulk) {
     closePopover();
     const action = bulk.dataset.bulkAction;
-    if (action === "stash-all") dialogs.stash();
+    if (action === "stash-all") commands.stash();
     else if (action === "discard-all") {
       if (confirm("Discard all uncommitted changes? Tracked files will be restored and new files will be moved to Trash."))
         await perform("discard-all", {}, "All changes discarded");
@@ -4255,6 +4446,7 @@ document.addEventListener("pointerup", finishDiffDrag);
 document.addEventListener("pointercancel", finishDiffDrag);
 
 document.addEventListener("input", (event) => {
+  if (event.target.id === "repositoryManagerFilter") renderRepositoryManager();
   if (event.target.id === "fileFilter") {
     state.fileFilter = event.target.value;
     renderFiles(state.app?.repository?.files || [], true);
@@ -4277,6 +4469,7 @@ document.addEventListener("input", (event) => {
 
 $$("[data-tab]").forEach((tab) =>
   tab.addEventListener("click", () => {
+    if (state.branchStashListOpen) setBranchStashListVisible(false);
     cancelContentRequest();
     state.tab = tab.dataset.tab;
     $$("[data-tab]").forEach((item) => {
@@ -4466,12 +4659,12 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "F5") {
     event.preventDefault();
-    refresh({ preserveSelection: true });
+    if (!state.repositoryManagerOpen) refresh({ preserveSelection: true });
     return;
   }
   if (!(event.ctrlKey || event.metaKey)) return;
   const key = event.key.toLowerCase();
-  const repo = state.app?.repository;
+  const repo = workspaceRepository();
   if (key === "enter" && repo) {
     event.preventDefault();
     $("#commitForm").requestSubmit();
@@ -4487,13 +4680,13 @@ document.addEventListener("keydown", (event) => {
   } else if (key === "n" && !event.shiftKey) {
     event.preventDefault();
     dialogs.createRepository();
-  } else if (key === "n" && event.shiftKey && state.app?.repository) {
+  } else if (key === "n" && event.shiftKey && repo) {
     event.preventDefault();
     dialogs.newBranch();
-  } else if (key === "1" && state.app?.repository) {
+  } else if (key === "1" && repo) {
     event.preventDefault();
     $('[data-tab="changes"]').click();
-  } else if (key === "2" && state.app?.repository) {
+  } else if (key === "2" && repo) {
     event.preventDefault();
     $('[data-tab="history"]').click();
   } else if (key === "p" && event.shiftKey && repo) {
@@ -4523,7 +4716,7 @@ document.addEventListener("keydown", (event) => {
     dialogs.merge();
   } else if (key === "s" && event.shiftKey && repo) {
     event.preventDefault();
-    dialogs.stash();
+    commands.stash();
   } else if (key === "r" && event.shiftKey && repo) {
     event.preventDefault();
     dialogs.renameBranch();

@@ -814,7 +814,7 @@ func actionReturnsWorkingTreeStatus(name string) bool {
 func actionNeedsExclusiveOperation(name string) bool {
 	switch name {
 	case "open-editor", "open-file-editor", "open-terminal", "open-folder", "reveal-file", "open-remote",
-		"gh-pr-view", "gh-pr-create", "gh-pr-rerun-checks", "gh-issue-create":
+		"gh-pr-view", "gh-pr-create", "gh-pr-rerun-checks", "gh-issue-create", "branch-stash-counts":
 		return false
 	default:
 		return true
@@ -826,7 +826,7 @@ func actionUsesIndex(name string) bool {
 	case "resolve-divergence", "stage", "unstage", "discard", "conflict-use-ours", "conflict-use-theirs", "conflict-mark-resolved",
 		"discard-all", "stage-all", "unstage-all", "apply-patch", "pull", "update-from-default",
 		"branch-create", "branch-switch", "checkout-commit", "merge", "rebase", "operation-continue", "operation-abort",
-		"stash-save", "stash-apply", "stash-pop", "stash-restore", "stash-drop", "branch-stash-restore", "branch-stash-discard", "undo-commit", "amend-message", "revert-commit", "cherry-pick",
+		"stash-save", "branch-stash-save", "stash-apply", "stash-pop", "stash-restore", "stash-drop", "branch-stash-restore", "branch-stash-discard", "undo-commit", "amend-message", "revert-commit", "cherry-pick",
 		"reset", "squash-last", "reorder-commits", "submodule-update", "lfs-pull", "gh-pr-checkout":
 		return true
 	default:
@@ -956,6 +956,18 @@ func (a *App) rerunFailedChecks(g gitx.Runner, ref string) (string, error) {
 func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 	refOK := func() error { return gitx.ValidateRef(q.Ref) }
 	targetOK := func() error { return gitx.ValidateRef(q.Target) }
+	stashRefOK := func() error {
+		if err := refOK(); err != nil {
+			return err
+		}
+		if expected := q.Options["stashOID"]; expected != "" {
+			oid, err := g.Run("rev-parse", "--verify", q.Ref)
+			if err != nil || strings.TrimSpace(oid) != expected {
+				return errors.New("the stash list changed; refresh GitDesk and select the stash again")
+			}
+		}
+		return nil
+	}
 	switch q.Name {
 	case "stage", "unstage":
 		paths, err := renamedActionPaths(g, q.Paths)
@@ -1211,6 +1223,29 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		default:
 			return "", errors.New("unsupported operation type")
 		}
+	case "branch-stash-save":
+		return g.SaveCurrentBranchStash()
+	case "branch-stash-counts":
+		branch, err := g.Run("symbolic-ref", "--quiet", "--short", "HEAD")
+		if err != nil {
+			return "", err
+		}
+		stashes, err := g.Stashes()
+		if err != nil {
+			return "", err
+		}
+		counts := make(map[string]int)
+		for _, stash := range stashes {
+			if stash.Branch != strings.TrimSpace(branch) {
+				continue
+			}
+			files, err := g.Run("stash", "show", "--name-only", "-z", "--include-untracked", stash.OID)
+			if err == nil {
+				counts[stash.OID] = strings.Count(files, "\x00")
+			}
+		}
+		data, err := json.Marshal(counts)
+		return string(data), err
 	case "stash-save":
 		args := []string{"stash", "push"}
 		if q.KeepIndex {
@@ -1225,12 +1260,12 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		return g.Run(args...)
 	case "stash-apply", "stash-pop", "stash-drop":
 		verb := strings.TrimPrefix(q.Name, "stash-")
-		if e := refOK(); e != nil {
+		if e := stashRefOK(); e != nil {
 			return "", e
 		}
 		return g.Run("stash", verb, q.Ref)
 	case "stash-restore":
-		if e := refOK(); e != nil {
+		if e := stashRefOK(); e != nil {
 			return "", e
 		}
 		// Restore the stash exactly, including its index state. This is used by
@@ -1238,14 +1273,17 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		// use the guarded branch-stash-restore path below.
 		return g.Run("stash", "pop", "--index", q.Ref)
 	case "stash-files":
-		if e := refOK(); e != nil {
+		if e := stashRefOK(); e != nil {
 			return "", e
 		}
 		return g.Run("stash", "show", "--name-status", "-z", "--include-untracked", q.Ref)
 	case "stash-file-preview":
+		if err := stashRefOK(); err != nil {
+			return "", err
+		}
 		return g.StashDiff(q.Ref, q.Path, diffContext(q.Options["context"])...)
 	case "branch-stash-files":
-		if e := refOK(); e != nil {
+		if e := stashRefOK(); e != nil {
 			return "", e
 		}
 		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
@@ -1253,12 +1291,15 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		}
 		return g.Run("stash", "show", "--name-status", "-z", "--include-untracked", q.Ref)
 	case "branch-stash-file-preview":
+		if err := stashRefOK(); err != nil {
+			return "", err
+		}
 		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
 			return "", err
 		}
 		return g.StashDiff(q.Ref, q.Path, diffContext(q.Options["context"])...)
 	case "branch-stash-restore":
-		if e := refOK(); e != nil {
+		if e := stashRefOK(); e != nil {
 			return "", e
 		}
 		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
@@ -1266,7 +1307,7 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		}
 		return g.Run("stash", "pop", "--index", q.Ref)
 	case "branch-stash-discard":
-		if e := refOK(); e != nil {
+		if e := stashRefOK(); e != nil {
 			return "", e
 		}
 		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
