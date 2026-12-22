@@ -14,8 +14,8 @@ The main window follows a focused three-part workflow:
 2. The **Changes** and **History** tabs each fill half the top of the left pane.
 3. The main pane displays unified or side-by-side diffs. History mode keeps the commit list, changed-file list, and selected diff visible together.
 
-The compact repository toolbar also exposes remote hosting, GitHub account state,
-default-branch updates, pull-request previews, and synchronization status.
+The compact repository toolbar also exposes remote hosting, default-branch
+updates, and synchronization status.
 Advanced operations are available through the Repository, Branch, and Actions
 menus and the Operations drawer. `Ctrl+K` opens the command palette.
 
@@ -170,7 +170,6 @@ When switching away from a branch with uncommitted work, GitDesk asks whether to
 - Clarified Shift-click commit-range selection and replaced the selected commit's
   inappropriate Cherry-pick shortcut with Copy SHA
 - Kept the searchable file list, live working-tree refresh, conflict resolution,
-  pull-request preview, GitHub account browser, checks, checkout, failed-check re-runs,
   file actions, and command-palette workflows introduced in 0.3
 
 ## Included features
@@ -180,7 +179,6 @@ When switching away from a branch with uncommitted work, GitDesk asks whether to
 - Open any existing worktree and remember recent repositories
 - Create a repository with an initial branch, README, `.gitignore`, and license text
 - Clone over HTTPS or SSH, select a branch, make a shallow clone, and initialize submodules
-- Browse repositories available to the authenticated GitHub CLI account before cloning
 - Launch the current repository in an editor, terminal, or file manager
 - Open the selected file in an editor, reveal it in the file manager, or open the repository remote in a browser
 - Work with GitHub, GitHub Enterprise, self-hosted Git servers, and local remotes
@@ -228,9 +226,6 @@ When switching away from a branch with uncommitted work, GitDesk asks whether to
 - Create, open, move, remove, and prune worktrees
 - Update submodules recursively
 - Pull Git LFS objects when Git LFS is installed
-- Preview the current branch against the default branch before opening a pull request
-- List and create GitHub pull requests, summarize checks, open pull requests in a browser, check out their branches, and re-run failed checks when GitHub CLI is installed and authenticated
-- Create GitHub issues without leaving the application when GitHub CLI is installed and authenticated
 
 ### Application behavior
 
@@ -256,7 +251,6 @@ When switching away from a branch with uncommitted work, GitDesk asks whether to
 
 Optional:
 
-- `gh` for GitHub pull-request integration
 - Git LFS for repositories using LFS
 - VS Code, VSCodium, or another configured editor
 
@@ -334,8 +328,7 @@ NODE_PATH="$PWD/.tmp/qa-browser/node_modules" \
 Set `CHROMIUM` to an installed Chromium executable, or install the browser with
 `.tmp/qa-browser/node_modules/.bin/playwright install chromium`. Results are saved
 to `.tmp/workflows-results.json`; failures also produce screenshots. Tests isolate
-HOME and Git configuration and never push to real hosting services. GitHub CLI
-contracts use a local fixture, not an authenticated account. See
+HOME and Git configuration and never push to real hosting services. See
 [the detailed audit](docs/UI-AUDIT-2026-10-30.md) for coverage and limitations.
 
 The 2,000-line performance regression requires wrapped diff rendering below
@@ -459,16 +452,6 @@ GitDesk is a local desktop application, not a remotely hosted web service.
 - Discarded untracked files are moved to the user's Trash. Hard reset, branch force deletion, tag deletion, remote deletion, stash dropping, and worktree removal require explicit UI actions.
 
 For a production release, perform threat modelling for your distribution environment, sign packages, generate an SBOM, scan dependencies, and test against the exact Ubuntu versions you support.
-
-## GitHub collaboration boundary
-
-Core Git is fully local and works with any Git hosting provider. GitHub-specific
-collaboration is intentionally delegated to the official `gh` executable so
-GitDesk never stores GitHub tokens itself. Install `gh`, run `gh auth login`,
-and reopen GitDesk to enable the account repository browser, pull-request
-listing and checks, pull-request creation, checkout, and issue creation.
-
-Issue discussions, pull-request review comments, repository administration, Actions workflow authoring, releases, Projects, and organization management are GitHub website features rather than Git features. They are outside the scope of a local Git command helper.
 
 ## Release packaging
 

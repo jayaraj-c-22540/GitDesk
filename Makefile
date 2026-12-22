@@ -51,7 +51,6 @@ test-ui-workflows: headless
 	node --check tests/native-diff.js
 	node --check tests/review-diff.js
 	node --check tests/workflows-ui.js
-	node --check tests/fixture-gh.js
 	node --check tests/fixture-launch.js
 	node tests/workflows-ui.js $(BUILD_DIR)/$(APP)-headless
 

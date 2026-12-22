@@ -2081,7 +2081,6 @@ select {
 }
 
 .header-link,
-.account-pill,
 .command-button {
   min-height: 30px;
   display: inline-flex;
@@ -2099,61 +2098,10 @@ select {
 }
 
 .header-link:hover,
-.account-pill:hover,
 .command-button:hover {
   color: var(--text);
   background: var(--panel-2);
   border-color: var(--line);
-}
-
-.account-pill {
-  max-width: 185px;
-  padding: 3px 8px 3px 4px;
-  text-align: left;
-}
-
-.account-pill.connected .account-avatar {
-  background: var(--green-soft);
-  border-color: rgba(63, 185, 80, 0.38);
-  color: #7ee787;
-}
-
-.account-avatar {
-  display: grid;
-  place-items: center;
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
-  color: var(--muted);
-  background: var(--panel-3);
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  font-size: 8.5px;
-  font-weight: 800;
-}
-
-.account-copy {
-  min-width: 0;
-}
-
-.account-copy strong,
-.account-copy small {
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.account-copy strong {
-  color: var(--text);
-  font-size: 10.5px;
-  line-height: 1.1;
-}
-
-.account-copy small {
-  margin-top: 1px;
-  color: var(--subtle);
-  font-size: 8.5px;
 }
 
 .command-button {
@@ -2318,15 +2266,13 @@ select {
     radial-gradient(circle, currentColor 1.5px, transparent 1.7px) 0 50% / 5px 4px repeat-x;
 }
 
-.merge-glyph,
-.pr-glyph {
+.merge-glyph {
   position: relative;
   width: 14px;
   height: 16px;
 }
 
-.merge-glyph::before,
-.pr-glyph::before {
+.merge-glyph::before {
   content: "";
   position: absolute;
   left: 2px;
@@ -2338,8 +2284,7 @@ select {
   box-shadow: 0 10px 0 -1.5px var(--panel), 0 10px 0 0 currentColor;
 }
 
-.merge-glyph::after,
-.pr-glyph::after {
+.merge-glyph::after {
   content: "";
   position: absolute;
   left: 4px;
@@ -2349,12 +2294,6 @@ select {
   border-left: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   border-radius: 0 0 0 5px;
-}
-
-.pr-glyph::after {
-  border-bottom: 0;
-  border-right: 1.5px solid currentColor;
-  border-radius: 0 5px 0 0;
 }
 
 .workspace {
@@ -2412,42 +2351,6 @@ select {
 
 .welcome-capabilities b {
   color: var(--green);
-}
-
-.github-connect-card {
-  width: min(580px, 100%);
-  min-height: 58px;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  margin: 0 auto 28px;
-  padding: 9px 12px;
-  color: var(--text);
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  text-align: left;
-}
-
-.github-connect-card:hover {
-  background: var(--panel-3);
-  border-color: #484f58;
-}
-
-.github-connect-card > span:nth-child(2) {
-  min-width: 0;
-  flex: 1;
-}
-
-.github-connect-card strong,
-.github-connect-card small {
-  display: block;
-}
-
-.github-connect-card small {
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 10px;
 }
 
 .recent-block {
@@ -3189,171 +3092,6 @@ select {
   border-top-color: var(--line);
 }
 
-.account-dialog {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 4px 0 14px;
-}
-
-.account-dialog h3,
-.account-dialog p {
-  margin: 0;
-}
-
-.account-dialog p {
-  margin-top: 5px;
-  color: var(--muted);
-  line-height: 1.5;
-}
-
-.large-account {
-  flex-basis: 48px;
-  width: 48px;
-  height: 48px;
-  font-size: 13px;
-}
-
-.account-dialog.connected .large-account {
-  color: #7ee787;
-  background: var(--green-soft);
-  border-color: rgba(63, 185, 80, 0.4);
-}
-
-.command-notice {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-  padding: 10px;
-  background: var(--panel-inset);
-  border: 1px solid var(--line);
-  border-radius: 7px;
-}
-
-.command-notice code {
-  flex: 1;
-  color: #a5d6ff;
-}
-
-.account-capabilities {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.account-capabilities button {
-  min-height: 90px;
-  padding: 12px;
-  color: var(--text);
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  text-align: left;
-}
-
-.account-capabilities button:hover:not(:disabled) {
-  background: var(--panel-3);
-  border-color: #484f58;
-}
-
-.account-capabilities strong,
-.account-capabilities small {
-  display: block;
-}
-
-.account-capabilities small {
-  margin-top: 6px;
-  color: var(--muted);
-  font-size: 9.5px;
-  line-height: 1.4;
-}
-
-.github-repository-browser {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-  padding: 11px 12px;
-  background: var(--accent-soft);
-  border: 1px solid rgba(47, 129, 247, 0.35);
-  border-radius: 8px;
-}
-
-.github-repository-browser > div {
-  min-width: 0;
-  flex: 1;
-}
-
-.github-repository-browser strong,
-.github-repository-browser small {
-  display: block;
-}
-
-.github-repository-browser small {
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 9.5px;
-}
-
-.github-repository-results {
-  margin-bottom: 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.github-repository-results .file-search {
-  margin: 8px;
-}
-
-.github-repository-list {
-  max-height: 270px;
-  overflow: auto;
-  border-top: 1px solid var(--line);
-}
-
-.github-repository-item {
-  width: 100%;
-  min-height: 52px;
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  color: var(--text);
-  background: var(--panel);
-  border-bottom: 1px solid var(--line-soft);
-  text-align: left;
-}
-
-.github-repository-item:last-child {
-  border-bottom: 0;
-}
-
-.github-repository-item:hover,
-.github-repository-item.selected {
-  background: var(--panel-2);
-}
-
-.github-repository-item.selected {
-  box-shadow: inset 3px 0 var(--accent);
-}
-
-.github-repository-item strong,
-.github-repository-item small {
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.github-repository-item small {
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 9px;
-}
-
 .repo-visibility,
 .draft-label {
   padding: 2px 6px;
@@ -3363,46 +3101,6 @@ select {
   border-radius: 9px;
   font-size: 8px;
   font-weight: 650;
-}
-
-.pr-preview-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.pr-preview-summary > div {
-  min-height: 74px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 11px;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.pr-preview-summary b {
-  font-size: 18px;
-}
-
-.pr-preview-summary span {
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 9px;
-}
-
-.pr-preview-commits {
-  max-height: 220px;
-  overflow: auto;
-}
-
-.pr-diff-stat {
-  max-height: 170px;
-  overflow: auto;
-  white-space: pre-wrap;
-  font-family: var(--mono);
 }
 
 .modal-inline-actions {
@@ -3470,54 +3168,8 @@ select {
   justify-content: flex-end;
 }
 
-.pull-request-card {
-  align-items: flex-start;
-}
-
-.pr-number {
-  min-width: 38px;
-  padding-top: 3px;
-  color: var(--subtle);
-  font: 10px var(--mono);
-}
-
 .draft-label {
   margin-left: 4px;
-}
-
-.check-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 6px;
-  color: var(--muted);
-  font-size: 9px;
-}
-
-.check-summary i {
-  width: 8px;
-  height: 8px;
-  background: var(--subtle);
-  border-radius: 50%;
-}
-
-.check-summary.success {
-  color: #7ee787;
-}
-.check-summary.success i {
-  background: var(--green);
-}
-.check-summary.failed {
-  color: #ffa198;
-}
-.check-summary.failed i {
-  background: var(--red);
-}
-.check-summary.pending {
-  color: #e3b341;
-}
-.check-summary.pending i {
-  background: var(--yellow);
 }
 
 body[data-theme="light"] {
@@ -3590,7 +3242,6 @@ body[data-theme="light"] .line-no {
 @media (max-width: 1260px) {
   .window-title,
   .header-link,
-  .account-copy,
   .command-button > span:not(.search-glyph),
   .command-button kbd {
     display: none;
@@ -3600,10 +3251,6 @@ body[data-theme="light"] .line-no {
     width: 34px;
     justify-content: center;
     padding: 0;
-  }
-  .account-pill {
-    width: 32px;
-    padding: 3px;
   }
   .repository-selector {
     flex-basis: 220px;
@@ -3615,7 +3262,7 @@ body[data-theme="light"] .line-no {
     flex-basis: 225px;
   }
   .toolbar-button span:last-child,
-  .toolbar-button:not(#updateDefaultButton):not(#createPullRequestButton) {
+  .toolbar-button:not(#updateDefaultButton) {
     display: none;
   }
 }
@@ -3626,7 +3273,6 @@ body[data-theme="light"] .line-no {
   }
   .menu-trigger:nth-last-child(-n + 2),
   .worktree-selector,
-  #createPullRequestButton,
   #updateDefaultButton {
     display: none !important;
   }
@@ -3649,7 +3295,6 @@ body[data-theme="light"] .line-no {
     grid-template-rows: 40px 58px minmax(0, 1fr) 28px;
   }
   .menu-bar,
-  .account-pill,
   .repository-actions {
     display: none;
   }
@@ -3669,9 +3314,7 @@ body[data-theme="light"] .line-no {
     padding: 28px 22px;
   }
   .welcome-actions,
-  .account-capabilities,
-  .shortcut-grid,
-  .pr-preview-summary {
+  .shortcut-grid {
     grid-template-columns: 1fr;
   }
   .welcome-actions {
@@ -4271,8 +3914,7 @@ body.is-resizing {
 
 .selector .chevron .icon,
 .compare-strip .chevron .icon,
-.history-compare-strip .chevron .icon,
-.github-connect-card .chevron .icon {
+.history-compare-strip .chevron .icon {
   width: 14px;
   height: 14px;
 }
@@ -4325,7 +3967,6 @@ body.is-resizing {
 }
 
 .welcome-capabilities span,
-.github-connect-card,
 .compare-strip,
 .history-compare-strip,
 .line-stage-copy,
@@ -4412,7 +4053,6 @@ input[type="checkbox"]:disabled {
   cursor: default;
   opacity: 0.5;
 }
-
 
 .content-pane {
   grid-template-rows: 52px auto auto minmax(0, 1fr);
@@ -4948,7 +4588,7 @@ input[type="checkbox"]:disabled {
 /* Interactive controls */
 button, .selector, .tab, .drawer-tab, .file-row, .history-item, .commit-file,
 .tool-card, .recent-item, .compare-strip, .list-box-row, .notice,
-.branch-stash-banner, .history-ref, .badge, .check-summary, .account-pill {
+.branch-stash-banner, .history-ref, .badge {
   transition:
     color var(--motion-fast) var(--motion-ease),
     background-color var(--motion-fast) var(--motion-ease),

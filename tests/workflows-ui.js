@@ -151,6 +151,40 @@ async function launch() {
   await page.goto(url);
   await ready();
 }
+async function verifyNewWindow(repo) {
+  const secondRepo = fixture("separate workspace");
+  await page.locator('[data-menu="file"]').click();
+  const newWindow = page.locator('#popover [data-command="new-window"]');
+  assert(await newWindow.isEnabled());
+  const [second] = await Promise.all([
+    page.waitForEvent("popup"),
+    newWindow.click(),
+  ]);
+  try {
+    await second.waitForURL("**/windows/*/");
+    await second.locator("#welcome").waitFor();
+    await second.locator('#welcome [data-command="open-repository"]').click();
+    await second.locator("#openRepoPath").fill(secondRepo);
+    await second.locator("#modalSubmit").click();
+    await second.locator("#mainView").waitFor();
+    assert.equal(await second.locator("#repositoryName").textContent(), "separate workspace");
+    await page.locator("#welcome").waitFor();
+    await open(repo);
+    await second.reload();
+    await second.locator("#mainView").waitFor();
+    assert.equal(await second.locator("#repositoryName").textContent(), "separate workspace");
+    assert.equal(await page.locator("#repositoryName").textContent(), path.basename(repo));
+
+    const status = await second.evaluate(async () => {
+      const response = await fetch("api/repositories/open", { method: "POST" });
+      return response.status;
+    });
+    assert.equal(status, 403);
+  } finally {
+    await second.close();
+  }
+}
+
 async function verifyRepositoryManager(repo, remote) {
   const manager = page.locator("#repositoryManager");
   const manage = async () => {
@@ -160,6 +194,12 @@ async function verifyRepositoryManager(repo, remote) {
   const filter = manager.getByRole("searchbox", { name: "Search repositories" });
   const repository = (name) => manager.getByRole("listitem").filter({ hasText: name });
   const destination = path.join(root, "manager clone");
+
+  assert.equal(await page.getByText("Local Git", { exact: true }).count(), 0);
+  const collaborationStatus = await page.evaluate(async () =>
+    Promise.all(["/api/github/repositories", "/api/pull-requests"].map(async (endpoint) =>
+      (await fetch(endpoint)).status)));
+  assert.deepEqual(collaborationStatus, [404, 404]);
 
   await manage();
   await manager.getByText("Open, clone, or create a repository to add it here.").waitFor();
@@ -1359,6 +1399,10 @@ async function main() {
   git(root, "init", "--bare", remote);
   git(repo, "remote", "add", "origin", remote);
   git(repo, "push", "-u", "origin", "main");
+  if (process.argv.includes("--new-window-only")) {
+    await check("File menu opens a separate workspace window", () => verifyNewWindow(repo));
+    return;
+  }
   if (process.argv.includes("--branch-stashes-only")) {
     await open(repo);
     await check("One-click stash and branch switch saves share the same list", () => verifyBranchStashList(repo));
@@ -1445,6 +1489,7 @@ async function main() {
     await page.locator('#popover [data-command="about"]').click();
     await submit();
   });
+  await check("File menu opens a separate workspace window", () => verifyNewWindow(repo));
   await check("Open repository through dialog", () => open(repo));
   await check("Invalid repository keeps its correction dialog open", async () => {
     await command("open-repository");
@@ -2167,45 +2212,6 @@ async function main() {
     await ready();
     assert.equal(git(kinds, "diff", "--cached"), "");
   });
-  await check("GitHub account, repository browser, PRs, issue creation and failed-run retry", async () => {
-    const fakeBin = path.join(root, "fake-bin");
-    fs.mkdirSync(fakeBin);
-    const fake = path.join(fakeBin, "gh");
-    fs.copyFileSync(path.resolve("tests/fixture-gh.js"), fake);
-    fs.chmodSync(fake, 0o755);
-    env.PATH = `${fakeBin}:${env.PATH}`;
-    env.QA_GH_LOG = path.join(root, "gh-calls.jsonl");
-    const exited = new Promise((resolve) => app.once("exit", resolve));
-    app.kill("SIGTERM");
-    await exited;
-    await browser.close();
-    await launch();
-    await open(repo);
-    assert.match(await page.locator("#accountName").innerText(), /QA Account/);
-    await command("clone-repository");
-    await page.locator('[data-command="load-github-repositories"]').click();
-    await page.locator("[data-clone-repository]").waitFor();
-    await page.locator("#githubRepoFilter").fill("demo");
-    assert.equal(await page.locator("[data-clone-repository]").count(), 1);
-    await page.keyboard.press("Escape");
-    await command("pull-requests");
-    await page.locator(".pull-request-card").waitFor();
-    assert.match(await page.locator(".check-summary").innerText(), /fail/i);
-    await page.locator('[data-tool-action="gh-pr-view"]').click();
-    await ready();
-    await page.locator('[data-tool-action="gh-pr-checkout"]').click();
-    await ready();
-    await page.locator('[data-tool-action="gh-pr-rerun-checks"]').click();
-    await ready();
-    await page.locator('#drawerLayer [data-command="new-issue"]').click();
-    await submit({ message: "QA issue", body: "QA issue description" });
-    await action("gh-pr-create", { message: "QA PR", target: "main", ref: "topic", options: { body: "QA body", draft: "true" } });
-    const calls = fs.readFileSync(env.QA_GH_LOG, "utf8").trim().split("\n").map(JSON.parse);
-    assert.equal(calls.filter((args) => args[0] === "run" && args[1] === "rerun").length, 1, "deduplicate jobs in the same workflow run");
-    assert(calls.some((args) => args[0] === "issue" && args.includes("QA issue")));
-    assert(calls.some((args) => args[0] === "pr" && args[1] === "create" && args.includes("--draft")));
-    assert(!calls.some((args) => args.includes("--rerun-failed")));
-  }, "UI + mocked gh contract");
   await check("Editor, terminal, reveal, file manager and remote browser launch contracts", async () => {
     await open(repo);
     await command("settings");

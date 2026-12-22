@@ -2,7 +2,6 @@ package app
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -119,39 +118,5 @@ func TestRenamedFileUnstageAndDiscardIncludeOriginalPath(t *testing.T) {
 	}
 	if run("status", "--porcelain") != "" {
 		t.Fatal("discarding a rename did not restore the original path")
-	}
-}
-
-func TestRerunFailedChecksUsesWorkflowRuns(t *testing.T) {
-	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("Node is required for the GitHub CLI contract fixture")
-	}
-	root := t.TempDir()
-	fixture, err := filepath.Abs("../../tests/fixture-gh.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	contents, err := os.ReadFile(fixture)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "gh"), contents, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	logFile := filepath.Join(root, "calls.jsonl")
-	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("QA_GH_LOG", logFile)
-	if _, err := (&App{}).performGitHub(gitx.Runner{Dir: root}, actionRequest{Name: "gh-pr-rerun-checks", Ref: "42"}); err != nil {
-		t.Fatal(err)
-	}
-	calls, err := os.ReadFile(logFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(calls), `["run","rerun","123","--failed","--repo","github.com/qa/demo"]`) != 1 {
-		t.Fatalf("failed jobs were not deduplicated by workflow run: %s", calls)
-	}
-	if strings.Contains(string(calls), "--rerun-failed") {
-		t.Fatal("unsupported gh pr checks flag was used")
 	}
 }

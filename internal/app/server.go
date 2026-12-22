@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gitdesk/internal/gitx"
@@ -33,18 +34,18 @@ import (
 var webFiles embed.FS
 
 type App struct {
-	mu        sync.RWMutex
-	opMu      sync.Mutex
-	progress  sync.Map
-	logger    *log.Logger
-	store     *store.Store
-	token     string
-	repo      string
-	server    *http.Server
-	ln        net.Listener
-	ghMu      sync.Mutex
-	ghAccount githubAccount
-	ghChecked time.Time
+	mu       sync.RWMutex
+	opMu     sync.Mutex
+	primary  *App
+	windows  sync.Map
+	windowID atomic.Uint64
+	progress sync.Map
+	logger   *log.Logger
+	store    *store.Store
+	token    string
+	repo     string
+	server   *http.Server
+	ln       net.Listener
 }
 
 type envelope struct {
@@ -56,22 +57,13 @@ type envelope struct {
 }
 
 type appState struct {
-	Version     string                `json:"version"`
-	Platform    string                `json:"platform"`
-	GitVersion  string                `json:"gitVersion"`
-	GHAvailable bool                  `json:"ghAvailable"`
-	GitHub      githubAccount         `json:"github"`
+	Version    string `json:"version"`
+	Platform   string `json:"platform"`
+	GitVersion string `json:"gitVersion"`
+
 	Recent      []string              `json:"recent"`
 	Preferences store.Preferences     `json:"preferences"`
 	Repository  *gitx.RepositoryState `json:"repository,omitempty"`
-}
-
-type githubAccount struct {
-	Available     bool   `json:"available"`
-	Authenticated bool   `json:"authenticated"`
-	Login         string `json:"login,omitempty"`
-	Name          string `json:"name,omitempty"`
-	AvatarURL     string `json:"avatarUrl,omitempty"`
 }
 
 func New(logger *log.Logger) (*App, error) {
@@ -104,6 +96,8 @@ func (a *App) Start() (string, error) {
 	a.ln = ln
 	mux := http.NewServeMux()
 	a.routes(mux)
+	mux.HandleFunc("GET /new-window", a.newWindow)
+	mux.HandleFunc("/windows/", a.windowRequest)
 	a.server = &http.Server{
 		Handler:           a.securityHeaders(a.authenticate(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -120,6 +114,35 @@ func (a *App) Start() (string, error) {
 	return fmt.Sprintf("http://%s/?token=%s", ln.Addr().String(), url.QueryEscape(a.token)), nil
 }
 
+// Each workspace has its own active repository while sharing preferences,
+// recent repositories, and serialization of Git operations.
+func (a *App) newWindow(w http.ResponseWriter, r *http.Request) {
+	id := strconv.FormatUint(a.windowID.Add(1), 10)
+	workspace := &App{primary: a, logger: a.logger, store: a.store, token: a.token}
+	mux := http.NewServeMux()
+	workspace.routes(mux)
+	prefix := "/windows/" + id
+	a.windows.Store(id, http.StripPrefix(prefix, workspace.authenticate(mux)))
+	http.Redirect(w, r, prefix+"/", http.StatusSeeOther)
+}
+
+func (a *App) windowRequest(w http.ResponseWriter, r *http.Request) {
+	id, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/windows/"), "/")
+	handler, ok := a.windows.Load(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	handler.(http.Handler).ServeHTTP(w, r)
+}
+
+func (a *App) operationMutex() *sync.Mutex {
+	if a.primary != nil {
+		return &a.primary.opMu
+	}
+	return &a.opMu
+}
+
 func (a *App) Shutdown(ctx context.Context) error {
 	if a.server == nil {
 		return nil
@@ -128,7 +151,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 }
 
 func (a *App) routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /", a.index)
+	mux.HandleFunc("GET /{$}", a.index)
 	mux.HandleFunc("GET /compare", a.comparePage)
 	mux.HandleFunc("GET /assets/", a.asset)
 	mux.HandleFunc("GET /api/state", a.getState)
@@ -150,8 +173,6 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/action", a.action)
 	mux.HandleFunc("GET /api/progress", a.getProgress)
 	mux.HandleFunc("GET /api/divergence", a.getDivergence)
-	mux.HandleFunc("GET /api/pull-requests", a.pullRequests)
-	mux.HandleFunc("GET /api/github/repositories", a.githubRepositories)
 	mux.HandleFunc("POST /api/preferences", a.preferences)
 }
 
@@ -246,8 +267,7 @@ func (a *App) runner() (gitx.Runner, error) {
 func (a *App) getState(w http.ResponseWriter, _ *http.Request) {
 	cfg := a.store.Get()
 	gitVersion, _ := gitx.Runner{}.Run("--version")
-	account := a.getGitHubAccount()
-	state := appState{Version: "0.5.1", Platform: runtime.GOOS + "/" + runtime.GOARCH, GitVersion: strings.TrimSpace(gitVersion), GitHub: account, GHAvailable: account.Available, Recent: cfg.Recent, Preferences: cfg.Preferences}
+	state := appState{Version: "0.5.1", Platform: runtime.GOOS + "/" + runtime.GOARCH, GitVersion: strings.TrimSpace(gitVersion), Recent: cfg.Recent, Preferences: cfg.Preferences}
 	if runner, err := a.runner(); err == nil {
 		if repo, err := runner.State(); err == nil {
 			state.Repository = &repo
@@ -293,11 +313,11 @@ func (a *App) removeIndexLock(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error(), "NO_REPOSITORY")
 		return
 	}
-	if !a.opMu.TryLock() {
+	if !a.operationMutex().TryLock() {
 		writeError(w, http.StatusConflict, "Another GitDesk operation is still running. Wait for it to finish, then check the lock again.", "GIT_OPERATION_BUSY")
 		return
 	}
-	defer a.opMu.Unlock()
+	defer a.operationMutex().Unlock()
 
 	status, err := runner.RemoveStaleIndexLock()
 	if err != nil {
@@ -326,11 +346,11 @@ func (a *App) openRepository(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error(), "INVALID_REPOSITORY")
 		return
 	}
-	if !a.opMu.TryLock() {
+	if !a.operationMutex().TryLock() {
 		writeError(w, http.StatusConflict, "Another GitDesk operation is already running. Wait for it to finish before switching repositories.", "GIT_OPERATION_BUSY")
 		return
 	}
-	defer a.opMu.Unlock()
+	defer a.operationMutex().Unlock()
 	a.mu.Lock()
 	a.repo = root
 	a.mu.Unlock()
@@ -365,11 +385,11 @@ func (a *App) createRepository(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid repository name", "NAME")
 		return
 	}
-	if !a.opMu.TryLock() {
+	if !a.operationMutex().TryLock() {
 		writeError(w, http.StatusConflict, "Another GitDesk operation is already running. Wait for it to finish before creating a repository.", "GIT_OPERATION_BUSY")
 		return
 	}
-	defer a.opMu.Unlock()
+	defer a.operationMutex().Unlock()
 	target := filepath.Join(base, name)
 	if info, err := os.Stat(target); err == nil && info.IsDir() {
 		entries, _ := os.ReadDir(target)
@@ -421,11 +441,11 @@ func (a *App) cloneRepository(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "URL and destination path are required", "REQUIRED")
 		return
 	}
-	if !a.opMu.TryLock() {
+	if !a.operationMutex().TryLock() {
 		writeError(w, http.StatusConflict, "Another GitDesk operation is already running. Wait for it to finish before cloning.", "GIT_OPERATION_BUSY")
 		return
 	}
-	defer a.opMu.Unlock()
+	defer a.operationMutex().Unlock()
 	target, err := filepath.Abs(req.Path)
 	if err != nil {
 		writeError(w, 400, err.Error(), "PATH")
@@ -470,11 +490,11 @@ func (a *App) removeRepository(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	if !a.opMu.TryLock() {
+	if !a.operationMutex().TryLock() {
 		writeError(w, http.StatusConflict, "Another GitDesk operation is already running. Wait for it to finish before removing this repository from the list.", "GIT_OPERATION_BUSY")
 		return
 	}
-	defer a.opMu.Unlock()
+	defer a.operationMutex().Unlock()
 	if err := a.store.RemoveRecent(req.Path); err != nil {
 		writeError(w, 500, err.Error(), "CONFIG")
 		return
@@ -709,11 +729,11 @@ func (a *App) commit(w http.ResponseWriter, r *http.Request) {
 	if req.BypassHooks {
 		args = append(args, "--no-verify")
 	}
-	if !a.opMu.TryLock() {
+	if !a.operationMutex().TryLock() {
 		writeError(w, http.StatusConflict, "Another GitDesk operation is already running. Wait for it to finish before committing.", "GIT_OPERATION_BUSY")
 		return
 	}
-	defer a.opMu.Unlock()
+	defer a.operationMutex().Unlock()
 	if err := runner.WaitForIndexUnlock(1200 * time.Millisecond); err != nil {
 		writeGitError(w, err)
 		return
@@ -760,11 +780,11 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if actionNeedsExclusiveOperation(req.Name) {
-		if !a.opMu.TryLock() {
+		if !a.operationMutex().TryLock() {
 			writeError(w, http.StatusConflict, "Another GitDesk operation is already running. Wait for it to finish, then retry.", "GIT_OPERATION_BUSY")
 			return
 		}
-		defer a.opMu.Unlock()
+		defer a.operationMutex().Unlock()
 	}
 	if actionUsesIndex(req.Name) {
 		if err := runner.WaitForIndexUnlock(1200 * time.Millisecond); err != nil {
@@ -775,12 +795,7 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 	progress, finishProgress := a.trackProgress(r.Header.Get("X-GitDesk-Progress"))
 	defer finishProgress()
 	runner.Progress = progress
-	var out string
-	if strings.HasPrefix(req.Name, "gh-") {
-		out, err = a.performGitHub(runner, req)
-	} else {
-		out, err = a.perform(runner, req)
-	}
+	out, err := a.perform(runner, req)
 	if err != nil {
 		if errors.Is(err, gitx.ErrDiffPreviewLimit) {
 			writeJSON(w, http.StatusOK, map[string]string{"output": "", "notice": err.Error()})
@@ -814,7 +829,7 @@ func actionReturnsWorkingTreeStatus(name string) bool {
 func actionNeedsExclusiveOperation(name string) bool {
 	switch name {
 	case "open-editor", "open-file-editor", "open-terminal", "open-folder", "reveal-file", "open-remote",
-		"gh-pr-view", "gh-pr-create", "gh-pr-rerun-checks", "gh-issue-create", "branch-stash-counts":
+		"branch-stash-counts":
 		return false
 	default:
 		return true
@@ -827,130 +842,11 @@ func actionUsesIndex(name string) bool {
 		"discard-all", "stage-all", "unstage-all", "apply-patch", "pull", "update-from-default",
 		"branch-create", "branch-switch", "checkout-commit", "merge", "rebase", "operation-continue", "operation-abort",
 		"stash-save", "branch-stash-save", "stash-apply", "stash-pop", "stash-restore", "stash-drop", "branch-stash-restore", "branch-stash-discard", "undo-commit", "amend-message", "revert-commit", "cherry-pick",
-		"reset", "squash-last", "reorder-commits", "submodule-update", "lfs-pull", "gh-pr-checkout":
+		"reset", "squash-last", "reorder-commits", "submodule-update", "lfs-pull":
 		return true
 	default:
 		return false
 	}
-}
-
-func (a *App) performGitHub(g gitx.Runner, q actionRequest) (string, error) {
-	if _, err := exec.LookPath("gh"); err != nil {
-		return "", errors.New("GitHub CLI is not installed")
-	}
-	var args []string
-	switch q.Name {
-	case "gh-pr-checkout":
-		if err := gitx.ValidateRef(q.Ref); err != nil {
-			return "", err
-		}
-		args = []string{"pr", "checkout", q.Ref}
-	case "gh-pr-create":
-		if strings.TrimSpace(q.Message) == "" {
-			return "", errors.New("pull-request title is required")
-		}
-		args = []string{"pr", "create", "--title", q.Message, "--body", q.Options["body"]}
-		if q.Target != "" {
-			if err := gitx.ValidateRef(q.Target); err != nil {
-				return "", err
-			}
-			args = append(args, "--base", q.Target)
-		}
-		if q.Ref != "" {
-			if err := gitx.ValidateRef(q.Ref); err != nil {
-				return "", err
-			}
-			args = append(args, "--head", q.Ref)
-		}
-		if q.Options["draft"] == "true" {
-			args = append(args, "--draft")
-		}
-	case "gh-pr-rerun-checks":
-		if err := gitx.ValidateRef(q.Ref); err != nil {
-			return "", err
-		}
-		return a.rerunFailedChecks(g, q.Ref)
-	case "gh-pr-view":
-		if err := gitx.ValidateRef(q.Ref); err != nil {
-			return "", err
-		}
-		args = []string{"pr", "view", q.Ref, "--web"}
-	case "gh-issue-create":
-		if strings.TrimSpace(q.Message) == "" {
-			return "", errors.New("issue title is required")
-		}
-		args = []string{"issue", "create", "--title", q.Message, "--body", q.Options["body"]}
-	default:
-		return "", fmt.Errorf("unsupported GitHub action %q", q.Name)
-	}
-	return runGitHub(g.Dir, args...)
-}
-
-func runGitHub(dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1")
-	output, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		return "", errors.New("GitHub CLI command timed out")
-	}
-	if err != nil {
-		return "", fmt.Errorf("GitHub CLI: %s", strings.TrimSpace(string(output)))
-	}
-	return string(output), nil
-}
-
-func (a *App) rerunFailedChecks(g gitx.Runner, ref string) (string, error) {
-	output, err := runGitHub(g.Dir, "pr", "view", ref, "--json", "statusCheckRollup")
-	if err != nil {
-		return "", err
-	}
-	var pr struct {
-		Checks []struct {
-			Conclusion string `json:"conclusion"`
-			DetailsURL string `json:"detailsUrl"`
-		} `json:"statusCheckRollup"`
-	}
-	if err := json.Unmarshal([]byte(output), &pr); err != nil {
-		return "", fmt.Errorf("read pull-request checks: %w", err)
-	}
-	seen := map[string]bool{}
-	var outputs []string
-	for _, check := range pr.Checks {
-		switch check.Conclusion {
-		case "FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
-		default:
-			continue
-		}
-		link, err := url.Parse(check.DetailsURL)
-		if err != nil || link.Scheme != "https" || link.Hostname() == "" {
-			continue
-		}
-		parts := strings.Split(strings.Trim(link.Path, "/"), "/")
-		if len(parts) < 5 || parts[2] != "actions" || parts[3] != "runs" {
-			continue
-		}
-		if runID, err := strconv.ParseUint(parts[4], 10, 64); err != nil || runID == 0 {
-			continue
-		}
-		repo := link.Hostname() + "/" + parts[0] + "/" + parts[1]
-		key := repo + "/" + parts[4]
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out, err := runGitHub(g.Dir, "run", "rerun", parts[4], "--failed", "--repo", repo)
-		if err != nil {
-			return "", fmt.Errorf("rerun %s: %w", key, err)
-		}
-		outputs = append(outputs, out)
-	}
-	if len(outputs) == 0 {
-		return "", errors.New("no failed GitHub Actions runs can be rerun; open the pull request to retry external checks")
-	}
-	return strings.Join(outputs, "\n"), nil
 }
 
 func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
@@ -1777,112 +1673,6 @@ func (a *App) launchTarget(dir, configured, kind, target string) (string, error)
 		}
 	}
 	return "", fmt.Errorf("no %s command was found; configure one in Settings", kind)
-}
-
-func (a *App) pullRequests(w http.ResponseWriter, _ *http.Request) {
-	runner, err := a.runner()
-	if err != nil {
-		writeError(w, 400, err.Error(), "NO_REPOSITORY")
-		return
-	}
-	if _, err := exec.LookPath("gh"); err != nil {
-		writeError(w, 501, "GitHub CLI is not installed; install gh and authenticate to list pull requests", "GH_MISSING")
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", "pr", "list", "--limit", "100", "--json", "number,title,headRefName,baseRefName,state,isDraft,author,url,statusCheckRollup")
-	cmd.Dir = runner.Dir
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1")
-	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		writeError(w, 504, "GitHub pull-request listing timed out", "GH_TIMEOUT")
-		return
-	}
-	if err != nil {
-		message := strings.TrimSpace(string(out))
-		if message == "" {
-			message = err.Error()
-		}
-		writeError(w, 502, "GitHub CLI: "+message, "GH")
-		return
-	}
-	var data any
-	if err := json.Unmarshal(out, &data); err != nil {
-		writeError(w, 502, err.Error(), "GH_JSON")
-		return
-	}
-	writeJSON(w, 200, data)
-}
-
-func (a *App) getGitHubAccount() githubAccount {
-	a.ghMu.Lock()
-	defer a.ghMu.Unlock()
-	cacheFor := 10 * time.Second
-	if a.ghAccount.Authenticated {
-		cacheFor = 5 * time.Minute
-	}
-	if !a.ghChecked.IsZero() && time.Since(a.ghChecked) < cacheFor {
-		return a.ghAccount
-	}
-	a.ghChecked = time.Now()
-	a.ghAccount = githubAccount{}
-	if _, err := exec.LookPath("gh"); err != nil {
-		return a.ghAccount
-	}
-	a.ghAccount.Available = true
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", "api", "user")
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1")
-	out, err := cmd.Output()
-	if err != nil || ctx.Err() != nil {
-		return a.ghAccount
-	}
-	var account struct {
-		Login     string `json:"login"`
-		Name      string `json:"name"`
-		AvatarURL string `json:"avatar_url"`
-	}
-	if json.Unmarshal(out, &account) != nil || account.Login == "" {
-		return a.ghAccount
-	}
-	a.ghAccount.Authenticated = true
-	a.ghAccount.Login = account.Login
-	a.ghAccount.Name = account.Name
-	a.ghAccount.AvatarURL = account.AvatarURL
-	return a.ghAccount
-}
-
-func (a *App) githubRepositories(w http.ResponseWriter, _ *http.Request) {
-	account := a.getGitHubAccount()
-	if !account.Available {
-		writeError(w, 501, "GitHub CLI is not installed", "GH_MISSING")
-		return
-	}
-	if !account.Authenticated {
-		writeError(w, 401, "GitHub CLI is not authenticated; run gh auth login first", "GH_AUTH")
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", "repo", "list", "--limit", "100", "--json", "nameWithOwner,url,sshUrl,isPrivate,description,defaultBranchRef,updatedAt")
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1")
-	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		writeError(w, 504, "GitHub repository listing timed out", "GH_TIMEOUT")
-		return
-	}
-	if err != nil {
-		writeError(w, 502, "GitHub CLI: "+strings.TrimSpace(string(out)), "GH")
-		return
-	}
-	var data any
-	if err := json.Unmarshal(out, &data); err != nil {
-		writeError(w, 502, err.Error(), "GH_JSON")
-		return
-	}
-	writeJSON(w, 200, data)
 }
 
 func (a *App) preferences(w http.ResponseWriter, r *http.Request) {

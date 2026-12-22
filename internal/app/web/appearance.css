@@ -301,8 +301,7 @@ button:not(:disabled):active,
   gap: 10px;
 }
 
-.command-button,
-.account-pill {
+.command-button {
   min-height: 32px;
   border: 0;
   background: transparent;
@@ -313,20 +312,6 @@ button:not(:disabled):active,
   gap: 8px;
   padding-inline: 10px;
   font-size: 11px;
-}
-
-.account-copy strong {
-  max-width: 140px;
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.account-avatar {
-  width: 26px;
-  height: 26px;
-  color: var(--muted);
-  background: var(--panel-2);
-  border: 1px solid var(--line-soft);
 }
 
 .repository-bar {
@@ -428,19 +413,6 @@ button:not(:disabled):active,
 }
 
 .welcome-actions { gap: 10px; }
-
-.github-connect-card {
-  margin-top: 32px;
-  padding: 14px 16px;
-  background: var(--panel);
-  border-color: var(--line-soft);
-  border-radius: 12px;
-  text-align: left;
-}
-
-.github-connect-card small {
-  color: var(--subtle);
-}
 
 .recent-block {
   margin-top: 32px;
@@ -995,7 +967,7 @@ body[data-theme] .repository-bar .toolbar-icon:hover:not(:disabled) {
 
 @media (max-width: 1120px) {
   .app-header { gap: 10px; padding-inline: 12px; }
-  .account-copy, .command-button > span { display: none; }
+   .command-button > span { display: none; }
   .repository-bar { gap: 4px; padding-inline: 8px; }
   .repository-bar .selector { padding-inline: 8px; gap: 8px; }
   .content-toolbar { padding-inline: 12px; gap: 8px; }
@@ -1014,7 +986,6 @@ body[data-theme] .repository-bar .toolbar-icon:hover:not(:disabled) {
     opacity: 0.7;
   }
 }
-
 
 .content-outgoing {
   opacity: 0.68;
@@ -1055,7 +1026,6 @@ body[data-theme] .repository-bar .toolbar-icon:hover:not(:disabled) {
   border-radius: 6px;
   font-size: 11px;
 }
-
 
 @media (max-width: 1120px) {
   .diff-context-control > span { display: none; }

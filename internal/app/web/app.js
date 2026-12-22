@@ -41,7 +41,6 @@ const state = {
   drawer: "branches",
   busy: false,
   pollingFingerprint: false,
-  cloneRepositories: [],
   pickerResolve: null,
   commitPaneCollapsed: false,
   activeResize: null,
@@ -263,10 +262,6 @@ function requestLoading(path, options) {
     label = "Loading commit history…";
   } else if (endpoint === "/api/state") {
     label = state.busy ? $("#statusMessage").textContent : "Loading repository…";
-  } else if (endpoint === "/api/github/repositories") {
-    label = "Loading GitHub repositories…";
-  } else if (endpoint === "/api/pull-requests") {
-    label = "Loading pull requests…";
   } else if (endpoint === "/api/compare") {
     label = "Comparing branches…";
   } else if (endpoint === "/api/repository/index-lock") {
@@ -301,7 +296,8 @@ async function api(path, options = {}) {
       request.body = JSON.stringify(request.body);
     }
     if ((request.method || "GET") !== "GET") headers["X-GitDesk-Token"] = token;
-    const response = await fetch(path, { ...request, headers });
+    const workspace = window.location.pathname.match(/^\/windows\/\d+/)?.[0] || "";
+    const response = await fetch(workspace + path, { ...request, headers });
     let payload;
     try {
       payload = await response.json();
@@ -733,36 +729,9 @@ function applyTheme() {
   }
 }
 
-function renderGitHubAccount() {
-  const account = state.app?.github || {};
-  const connected = !!account.authenticated;
-  const displayName = account.name || account.login || "Local Git";
-  $("#accountAvatar").textContent = connected ? initials(displayName) : "GH";
-  $("#accountName").textContent = displayName;
-  $("#accountMeta").textContent = !account.available
-    ? "GitHub CLI not installed"
-    : connected
-      ? `@${account.login || "connected"}`
-      : "GitHub CLI not signed in";
-  $("#accountPill").classList.toggle("connected", connected);
-  $("#accountPill").title = `${displayName} - ${$("#accountMeta").textContent}`;
-  $("#accountPill").setAttribute("aria-label", $("#accountPill").title);
-  $("#welcomeGitHubTitle").textContent = connected
-    ? `Continue as ${displayName}`
-    : account.available
-      ? "Sign in with GitHub CLI"
-      : "Connect GitHub CLI";
-  $("#welcomeGitHubMeta").textContent = connected
-    ? "Browse your repositories and manage pull requests."
-    : account.available
-      ? "Run gh auth login, then refresh GitDesk."
-      : "Install gh to clone your repositories and work with pull requests.";
-}
-
 function renderApp(preserveSelection = true, reloadDiff = true) {
   const app = state.app;
   const repo = app?.repository;
-  renderGitHubAccount();
   $("#appVersion").textContent = `GitDesk ${app?.version || ""}`;
   renderWorkspace();
   $(".branch-selector").disabled = !repo;
@@ -778,7 +747,6 @@ function renderApp(preserveSelection = true, reloadDiff = true) {
     $("#windowTitle").textContent = "No repository selected";
     $("#openRemoteButton").classList.add("hidden");
     $("#updateDefaultButton").classList.add("hidden");
-    $("#createPullRequestButton").classList.add("hidden");
     $("#statusRepository").classList.add("hidden");
     return;
   }
@@ -802,13 +770,6 @@ function renderApp(preserveSelection = true, reloadDiff = true) {
   $("#updateDefaultLabel").textContent = repo.defaultBranch
     ? `Update from ${repo.defaultBranch}`
     : "Update from default";
-  const canCreatePR =
-    repo.provider === "github" &&
-    !!app.github?.authenticated &&
-    !!repo.defaultBranch &&
-    repo.branch !== "(detached)" &&
-    repo.branch !== repo.defaultBranch;
-  $("#createPullRequestButton").classList.toggle("hidden", !canCreatePR);
   const worktrees = repo.worktrees || [];
   $("#worktreeSelector").classList.toggle("hidden", worktrees.length < 2);
   const currentTree = worktrees.find((w) => w.path === repo.path);
@@ -2825,6 +2786,8 @@ function branchItem(b) {
 function applicationMenu(anchor, type) {
   const menus = {
     file: [
+      ["new-window", "New Window", ""],
+      ["-"],
       ["create-repository", "New repository…", "Ctrl+N"],
       ["open-repository", "Open repository…", "Ctrl+O"],
       ["clone-repository", "Clone repository…", "Ctrl+Shift+O"],
@@ -2863,8 +2826,6 @@ function applicationMenu(anchor, type) {
       ["tags", "Tags", ""],
       ["worktrees", "Worktrees", ""],
       ["remotes", "Remotes", ""],
-      ["pull-requests", "Pull requests", ""],
-      ["preview-pr", "Preview pull request", ""],
       ["open-remote", "View repository on remote", "Ctrl+Shift+G"],
       ["-"],
       ["submodule-update", "Update submodules", ""],
@@ -2884,12 +2845,12 @@ function applicationMenu(anchor, type) {
     help: [
       ["shortcut-help", "Keyboard shortcuts", ""],
       ["settings", "Settings…", "Ctrl+,"],
-      ["github-account", "GitHub account", ""],
       ["about", "About GitDesk", ""],
     ],
   };
   const items = menus[type] || menus.repository;
   const independent = new Set([
+    "new-window",
     "create-repository",
     "open-repository",
     "clone-repository",
@@ -2897,7 +2858,6 @@ function applicationMenu(anchor, type) {
     "palette",
     "settings",
     "shortcut-help",
-    "github-account",
     "about",
   ]);
   const repo = workspaceRepository();
@@ -2993,87 +2953,6 @@ window.gitdeskNativeDirectory = (path) => {
   state.pickerResolve = null;
 };
 
-function githubAccountDialog() {
-  const account = state.app?.github || {};
-  let body = "";
-  if (!account.available) {
-    body = `<div class="account-dialog"><span class="account-avatar large-account">GH</span><div><h3>GitHub CLI is not installed</h3><p>GitDesk uses the official <code>gh</code> command for account-aware repository, pull-request, issue, and checks workflows.</p></div></div><div class="command-notice"><code>sudo apt install gh</code><button type="button" class="secondary-button" data-copy-value="sudo apt install gh">Copy</button></div>`;
-  } else if (!account.authenticated) {
-    body = `<div class="account-dialog"><span class="account-avatar large-account">GH</span><div><h3>Sign in to GitHub</h3><p>Authenticate GitHub CLI, then press F5 to refresh the account state.</p></div></div><div class="command-notice"><code>gh auth login</code><button type="button" class="secondary-button" data-copy-value="gh auth login">Copy</button></div>${workspaceRepository() ? '<button type="button" class="secondary-button" data-command="open-terminal">Open repository terminal</button>' : ""}`;
-  } else {
-    const name = account.name || account.login;
-    body = `<div class="account-dialog connected"><span class="account-avatar large-account">${html(initials(name))}</span><div><p class="eyebrow">GITHUB CONNECTED</p><h3>${html(name)}</h3><p>@${html(account.login)} · GitHub CLI authentication is available to this repository.</p></div></div><div class="account-capabilities"><button type="button" data-command="clone-repository"><strong>Clone a repository</strong><small>Browse repositories from your account.</small></button><button type="button" data-command="pull-requests" ${workspaceRepository() ? "" : "disabled"}><strong>Pull requests</strong><small>Review branches and check status.</small></button>${workspaceRepository() ? '<button type="button" data-command="new-issue"><strong>Create an issue</strong><small>Open an issue from the current repository.</small></button>' : ""}</div>`;
-  }
-  showModal({
-    title: account.authenticated ? "GitHub account" : "Connect GitHub",
-    wide: true,
-    body,
-    submit: "Close",
-    onSubmit: () => true,
-  });
-}
-
-function renderGitHubRepositories(items = state.cloneRepositories) {
-  const list = $("#githubRepositoryList");
-  if (!list) return;
-  const query = $("#githubRepoFilter")?.value.trim().toLowerCase() || "";
-  const filtered = items.filter((repo) => {
-    const haystack = `${repo.nameWithOwner || ""} ${repo.description || ""}`.toLowerCase();
-    return !query || haystack.includes(query);
-  });
-  list.innerHTML = filtered.length
-    ? filtered
-        .map((repo) => {
-          const branch = repo.defaultBranchRef?.name || "";
-          return `<button type="button" class="github-repository-item" data-clone-repository="${html(repo.url || repo.sshUrl || "")}" data-clone-name="${html((repo.nameWithOwner || "repository").split("/").pop())}">${icon("repository", "selector-icon")}<span><strong>${html(repo.nameWithOwner)}</strong><small>${html(repo.description || (repo.isPrivate ? "Private repository" : "Public repository"))}${branch ? ` · ${html(branch)}` : ""}</small></span><span class="repo-visibility">${repo.isPrivate ? "Private" : "Public"}</span></button>`;
-        })
-        .join("")
-    : '<div class="tool-empty"><strong>No repositories found</strong><p>Try another filter.</p></div>';
-}
-
-async function loadGitHubRepositories() {
-  const results = $("#githubRepositoryResults");
-  const list = $("#githubRepositoryList");
-  if (!results || !list) return;
-  results.classList.remove("hidden");
-  list.innerHTML = '<div class="tool-empty busy">Loading GitHub repositories</div>';
-  try {
-    state.cloneRepositories = await api("/api/github/repositories");
-    renderGitHubRepositories();
-    $("#githubRepoFilter")?.focus();
-  } catch (error) {
-    list.innerHTML = `<div class="tool-empty"><strong>Could not load repositories</strong><p>${html(error.message)}</p></div>`;
-  }
-}
-
-async function previewPullRequest() {
-  const repo = state.app?.repository;
-  if (!repo?.defaultBranch) {
-    toast("Default branch unavailable", "Configure a remote HEAD or default branch first.", "error");
-    return;
-  }
-  showModal({
-    eyebrow: "PULL REQUEST PREVIEW",
-    title: `${repo.branch} → ${repo.defaultBranch}`,
-    wide: true,
-    body: '<div id="pullRequestPreview"><div class="tool-empty busy">Comparing branches</div></div>',
-    submit: "Close",
-    onSubmit: () => true,
-  });
-  try {
-    const comparison = await api(
-      `/api/compare?${new URLSearchParams({ base: repo.defaultBranch, head: repo.branch })}`,
-    );
-    const target = $("#pullRequestPreview");
-    if (!target) return;
-    target.innerHTML = `<div class="pr-preview-summary"><div><b>${comparison.headOnly}</b><span>commits to propose</span></div><div><b>${comparison.baseOnly}</b><span>commits behind base</span></div><div><b>${html(shortOID(comparison.mergeBase))}</b><span>merge base</span></div></div><div class="notice ${comparison.baseOnly ? "warning" : ""}">${comparison.baseOnly ? `${html(repo.branch)} is behind ${html(repo.defaultBranch)}. Consider updating the branch before opening the pull request.` : "The branch is based on the latest visible default-branch history."}</div><h3>Commits in this pull request</h3><div class="list-box pr-preview-commits">${comparison.commits.length ? comparison.commits.map((commit) => `<div class="list-box-row"><code>${html(shortOID(commit.oid))}</code><span>${html(commit.subject)}</span></div>`).join("") : '<div class="list-box-row">No commits differ from the default branch.</div>'}</div><h3>Changed files</h3><pre class="notice pr-diff-stat">${html(comparison.diffStat || "No differences")}</pre><div class="modal-inline-actions">${comparison.baseOnly ? '<button type="button" class="secondary-button" data-command="update-default">Update branch first</button>' : ""}<button type="button" class="primary-button" data-command="new-pr" ${comparison.headOnly ? "" : "disabled"}>Create pull request</button></div>`;
-  } catch (error) {
-    const target = $("#pullRequestPreview");
-    if (target)
-      target.innerHTML = `<div class="tool-empty"><strong>Comparison failed</strong><p>${html(error.message)}</p></div>`;
-  }
-}
-
 function updateFromDefaultDialog() {
   const repo = state.app?.repository;
   if (!repo?.defaultBranch) return;
@@ -3143,11 +3022,10 @@ const dialogs = {
     });
   },
   cloneRepository() {
-    const account = state.app?.github || {};
     showModal({
       title: "Clone a repository",
       wide: true,
-      body: `${account.authenticated ? `<section class="github-repository-browser"><div><strong>Clone from your GitHub account</strong><small>Browse repositories available to @${html(account.login || "you")}.</small></div><button type="button" class="secondary-button" data-command="load-github-repositories">Browse repositories</button></section><div class="github-repository-results hidden" id="githubRepositoryResults"><div class="file-search">${icon("search")}<input id="githubRepoFilter" placeholder="Filter your repositories" autocomplete="off"></div><div id="githubRepositoryList" class="github-repository-list"></div></div>` : ""}<form class="form-grid two">${field("URL", "Repository URL", "", { required: true, full: true, placeholder: "https://github.com/owner/repository.git" })}<div class="field full"><label>Destination directory</label><div class="path-control"><input name="Path" id="clonePath" required placeholder="/home/you/projects/repository"><button type="button" class="secondary-button" data-pick="#clonePath">Browse</button></div><small>Select the final repository directory, not only its parent folder.</small></div>${field("Branch", "Branch (optional)")}${field("Depth", "Shallow clone depth", "", { type: "number" })}<div class="field inline full"><label><input type="checkbox" name="RecurseSubmodules" value="true"> Initialize submodules recursively</label></div></form>`,
+      body: `<form class="form-grid two">${field("URL", "Repository URL", "", { required: true, full: true, placeholder: "https://github.com/owner/repository.git" })}<div class="field full"><label>Destination directory</label><div class="path-control"><input name="Path" id="clonePath" required placeholder="/home/you/projects/repository"><button type="button" class="secondary-button" data-pick="#clonePath">Browse</button></div><small>Select the final repository directory, not only its parent folder.</small></div>${field("Branch", "Branch (optional)")}${field("Depth", "Shallow clone depth", "", { type: "number" })}<div class="field inline full"><label><input type="checkbox" name="RecurseSubmodules" value="true"> Initialize submodules recursively</label></div></form>`,
       submit: "Clone",
       onSubmit: async (v) => {
         setBusy(true, "Cloning repository…");
@@ -3388,7 +3266,6 @@ function renderDrawer() {
     ["tags", "Tags"],
     ["worktrees", "Worktrees"],
     ["remotes", "Remotes"],
-    ["pull-requests", "Pull requests"],
   ];
   $("#drawerTabs").innerHTML = tabs
     .map(
@@ -3408,78 +3285,6 @@ function renderDrawer() {
     content.innerHTML = `<div style="display:flex;justify-content:flex-end;gap:7px;margin-bottom:12px"><button class="secondary-button" data-tool-action="worktree-prune">Prune stale</button><button class="primary-button" data-command="new-worktree">New worktree</button></div>${repo.worktrees.map((w) => `<div class="tool-card">${icon("tree", "selector-icon")}<div class="tool-card-main"><strong>${html(w.branch || `Detached ${shortOID(w.head)}`)}</strong><small>${html(w.path)}${w.locked ? ` · locked: ${html(w.locked)}` : ""}</small></div><div class="tool-card-actions">${w.path !== repo.path ? `<button class="secondary-button" data-open-path="${html(w.path)}">Open</button><button class="secondary-button" data-command="move-worktree" data-path="${html(w.path)}">Move</button><button class="danger-button" data-tool-action="worktree-remove" data-path="${html(w.path)}">Remove</button>` : ""}</div></div>`).join("")}`;
   else if (state.drawer === "remotes")
     content.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="primary-button" data-command="new-remote">Add remote</button></div>${repo.remotes.length ? repo.remotes.map((r) => `<div class="tool-card">${icon("repository", "selector-icon")}<div class="tool-card-main"><strong>${html(r.name)}</strong><small>${html(r.fetch)}</small></div><div class="tool-card-actions"><button class="secondary-button" data-tool-action="fetch" data-remote="${html(r.name)}">Fetch</button><button class="secondary-button" data-command="edit-remote" data-remote="${html(r.name)}" data-url="${html(r.fetch)}">Edit</button><button class="danger-button" data-tool-action="remote-delete" data-remote="${html(r.name)}">Delete</button></div></div>`).join("") : '<div class="tool-empty">No remotes configured.</div>'}`;
-  else if (state.drawer === "pull-requests") {
-    content.innerHTML =
-      '<div style="display:flex;justify-content:flex-end;gap:7px;margin-bottom:12px"><button class="secondary-button" data-command="new-issue">New issue</button><button class="primary-button" data-command="new-pr">New pull request</button></div><div id="pullRequestList"></div>';
-    loadPullRequests($("#pullRequestList"));
-  }
-}
-
-function pullRequestChecks(items = []) {
-  const summary = { success: 0, failed: 0, pending: 0, total: items.length };
-  for (const item of items) {
-    const status = String(
-      item.conclusion || item.state || item.status || "PENDING",
-    ).toUpperCase();
-    if (
-      ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(
-        status,
-      )
-    )
-      summary.failed += 1;
-    else if (["SUCCESS", "NEUTRAL", "SKIPPED"].includes(status))
-      summary.success += 1;
-    else summary.pending += 1;
-  }
-  if (!summary.total)
-    return { ...summary, className: "neutral", label: "No checks" };
-  if (summary.failed)
-    return {
-      ...summary,
-      className: "failed",
-      label: `${summary.failed} failed`,
-    };
-  if (summary.pending)
-    return {
-      ...summary,
-      className: "pending",
-      label: `${summary.pending} pending`,
-    };
-  return {
-    ...summary,
-    className: "success",
-    label: `${summary.success} passed`,
-  };
-}
-
-async function loadPullRequests(content) {
-  if (!state.app.github?.available) {
-    content.innerHTML =
-      '<div class="tool-empty"><strong>GitHub CLI is not installed</strong><p>Install and authenticate <code>gh</code> to list pull requests here.</p></div>';
-    return;
-  }
-  if (!state.app.github?.authenticated) {
-    content.innerHTML =
-      '<div class="tool-empty"><strong>GitHub CLI is not signed in</strong><p>Run <code>gh auth login</code>, then refresh GitDesk.</p><button class="secondary-button" data-command="github-account">Connection help</button></div>';
-    return;
-  }
-  content.innerHTML =
-    '<div class="tool-empty busy">Loading pull requests</div>';
-  try {
-    const prs = await api("/api/pull-requests");
-    content.innerHTML = prs.length
-      ? prs
-          .map(
-            (pr) => {
-              const checks = pullRequestChecks(pr.statusCheckRollup || []);
-              return `<div class="tool-card pull-request-card"><span class="pr-number">#${pr.number}</span><div class="tool-card-main"><strong>${html(pr.title)} ${pr.isDraft ? '<span class="draft-label">Draft</span>' : ""}</strong><small>${html(pr.headRefName)} → ${html(pr.baseRefName)} · @${html(pr.author?.login || "unknown")}</small><span class="check-summary ${checks.className}"><i></i>${html(checks.label)}</span></div><div class="tool-card-actions"><button class="secondary-button" data-tool-action="gh-pr-view" data-ref="${pr.number}">Open</button><button class="secondary-button" data-tool-action="gh-pr-checkout" data-ref="${pr.number}">Check out</button>${checks.failed ? `<button class="secondary-button" data-tool-action="gh-pr-rerun-checks" data-ref="${pr.number}">Re-run failed</button>` : ""}</div></div>`;
-            },
-          )
-          .join("")
-      : '<div class="tool-empty">No open pull requests.</div>';
-  } catch (e) {
-    content.innerHTML = `<div class="tool-empty"><strong>Could not load pull requests</strong><p>${html(e.message)}</p></div>`;
-  }
 }
 
 const commands = {
@@ -3488,19 +3293,21 @@ const commands = {
   refresh: () => refresh({ preserveSelection: true }),
   "repository-tools": () => state.app?.repository && openDrawer("branches"),
   "repository-lock": () => showIndexLockRecovery({ manual: true }),
-  "github-account": () => githubAccountDialog(),
   "shortcut-help": () => shortcutHelp(),
-  "load-github-repositories": () => loadGitHubRepositories(),
   "open-remote": () =>
     perform("open-remote", {}, `Opened ${hostLabel(state.app?.repository?.provider)}`, {
       refreshState: false,
     }),
   "update-default": () => updateFromDefaultDialog(),
-  "preview-pr": () => previewPullRequest(),
   "manage-repositories": () => setRepositoryManagerVisible(true),
   "close-repository-manager": () => {
     setRepositoryManagerVisible(false);
     $('[data-command="repository-picker"]').focus();
+  },
+  "new-window": () => {
+    if (!window.open("/new-window", "_blank", "popup=yes,width=1440,height=900,resizable=yes")) {
+      toast("Unable to open a new window", "Allow pop-up windows for GitDesk and try again.", "error");
+    }
   },
   "open-repository": () => dialogs.openRepository(),
   "clone-repository": () => dialogs.cloneRepository(),
@@ -3568,10 +3375,6 @@ const commands = {
   tags: () => openDrawer("tags"),
   worktrees: () => openDrawer("worktrees"),
   remotes: () => openDrawer("remotes"),
-  "pull-requests": () => {
-    closeModal();
-    openDrawer("pull-requests");
-  },
   "close-modal": () => closeModal(),
   "close-drawer": () => closeDrawer(),
   "open-selected-file": () => {
@@ -3719,7 +3522,7 @@ const commands = {
         }
         const query = new URLSearchParams({ base: values.base, head: values.head });
         const review = window.open(
-          `/compare?${query}`,
+          `compare?${query}`,
           `gitdesk-branch-review-${Date.now()}`,
           "popup=yes,width=1500,height=920,resizable=yes,scrollbars=no",
         );
@@ -3776,52 +3579,6 @@ const commands = {
       body: `<form class="form-grid">${field("remote", "Name", e.currentTarget.dataset.remote, { required: true })}${field("url", "Remote URL", e.currentTarget.dataset.url, { required: true })}</form>`,
       submit: "Save remote",
       onSubmit: (v) => perform("remote-set-url", v, "Remote updated"),
-    }),
-  "new-pr": () => {
-    const repo = state.app.repository;
-    const defaultTitle =
-      state.history.find((commit) => commit.oid === repo.head)?.subject ||
-      `Merge ${repo.branch} into ${repo.defaultBranch || "main"}`;
-    showModal({
-      title: "Create a pull request",
-      wide: true,
-      body: `<form class="form-grid two">${field("message", "Title", defaultTitle, { required: true, full: true })}${field("target", "Base branch", repo.defaultBranch || "main", { required: true })}${field("ref", "Head branch", repo.branch, { required: true })}<div class="field full"><label>Description</label><textarea name="body" rows="8" placeholder="Describe the purpose of this change and anything reviewers should test."></textarea></div><label><input type="checkbox" name="draft" value="true"> Create as draft</label></form>`,
-      submit: "Create pull request",
-      onSubmit: async (v) => {
-        if (!repo.upstream) {
-          const published = await perform(
-            "branch-publish",
-            { ref: repo.branch, remote: repo.remoteName || repo.remotes[0]?.name || "origin" },
-            "Branch published",
-            { refreshHistory: true },
-          );
-          if (!published) return false;
-        }
-        return perform(
-          "gh-pr-create",
-          {
-            message: v.message,
-            target: v.target,
-            ref: v.ref,
-            options: { body: v.body || "", draft: String(v.draft === "true") },
-          },
-          "Pull request created",
-        );
-      },
-    });
-  },
-  "new-issue": () =>
-    showModal({
-      title: "Create an issue",
-      wide: true,
-      body: `<form class="form-grid">${field("message", "Title", "", { required: true })}<div class="field"><label>Description</label><textarea name="body" rows="10"></textarea></div></form>`,
-      submit: "Create issue",
-      onSubmit: (v) =>
-        perform(
-          "gh-issue-create",
-          { message: v.message, options: { body: v.body || "" } },
-          "Issue created",
-        ),
     }),
   "pull-options": () =>
     showModal({
@@ -3910,14 +3667,12 @@ function commandPalette(anchor) {
     ["create-repository", "Create repository"],
     ["refresh", "Refresh repository"],
     ["repository-lock", "Inspect repository lock"],
-    ["github-account", "GitHub account"],
     ["new-branch", "Create branch"],
     ["merge", "Merge branch"],
     ["rebase", "Rebase branch"],
     ["pull-options", "Pull options"],
     ["push-options", "Push options"],
     ["update-default", "Update from default branch"],
-    ["preview-pr", "Preview pull request"],
     ["open-remote", "View repository on remote"],
     ["stash", "Stash changes"],
     ["undo-commit", "Undo last commit"],
@@ -3931,7 +3686,6 @@ function commandPalette(anchor) {
     ["tags", "Manage tags"],
     ["worktrees", "Manage worktrees"],
     ["remotes", "Manage remotes"],
-    ["pull-requests", "Pull requests"],
     ["submodule-update", "Update submodules"],
     ["lfs-pull", "Pull Git LFS objects"],
     ["shortcut-help", "Keyboard shortcuts"],
@@ -3942,7 +3696,6 @@ function commandPalette(anchor) {
     "clone-repository",
     "manage-repositories",
     "create-repository",
-    "github-account",
     "shortcut-help",
     "settings",
   ]);
@@ -4353,26 +4106,6 @@ document.addEventListener("click", async (event) => {
     chooseDirectory(picker.dataset.pick);
     return;
   }
-  const cloneRepository = event.target.closest("[data-clone-repository]");
-  if (cloneRepository) {
-    const urlInput = $('input[name="URL"]', $("#modalBody"));
-    const pathInput = $("#clonePath");
-    if (urlInput) urlInput.value = cloneRepository.dataset.cloneRepository;
-    if (pathInput && !pathInput.value) {
-      pathInput.placeholder = `/home/you/projects/${cloneRepository.dataset.cloneName || "repository"}`;
-      pathInput.focus();
-    }
-    $$('[data-clone-repository]').forEach((item) =>
-      item.classList.toggle("selected", item === cloneRepository),
-    );
-    return;
-  }
-  const copyValue = event.target.closest("[data-copy-value]");
-  if (copyValue) {
-    await copyText(copyValue.dataset.copyValue);
-    toast("Command copied", copyValue.dataset.copyValue);
-    return;
-  }
   if (!event.target.closest("#popover")) closePopover();
 });
 
@@ -4450,10 +4183,6 @@ document.addEventListener("input", (event) => {
   if (event.target.id === "fileFilter") {
     state.fileFilter = event.target.value;
     renderFiles(state.app?.repository?.files || [], true);
-    return;
-  }
-  if (event.target.id === "githubRepoFilter") {
-    renderGitHubRepositories();
     return;
   }
   if (
@@ -4729,9 +4458,6 @@ document.addEventListener("keydown", (event) => {
   } else if (key === "a" && event.shiftKey && repo) {
     event.preventDefault();
     commands["open-editor"]();
-  } else if (key === "i" && repo) {
-    event.preventDefault();
-    commands["new-issue"]();
   } else if (key === "`" && repo) {
     event.preventDefault();
     commands["open-terminal"]();

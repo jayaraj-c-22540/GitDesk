@@ -53,31 +53,43 @@ static void update_window_title(WebKitWebView *view, GParamSpec *spec, gpointer 
 	if (title && *title) gtk_window_set_title(window, title);
 }
 
-static void show_review_window(WebKitWebView *view, gpointer data) {
+static void show_popup_window(WebKitWebView *view, gpointer data) {
 	(void)view;
 	gtk_widget_show_all(GTK_WIDGET(data));
 }
 
-static gboolean close_review_window(WebKitWebView *view, gpointer data) {
+static gboolean close_popup_window(WebKitWebView *view, gpointer data) {
 	(void)view;
 	gtk_widget_destroy(GTK_WIDGET(data));
 	return TRUE;
 }
 
-static WebKitWebView *create_review_web_view(WebKitWebView *source, WebKitNavigationAction *action, gpointer data) {
+static void on_window_destroy(GtkWidget *window, gpointer data) {
+	(void)window;
+	unsigned int *window_count = data;
+	if (--(*window_count) == 0) gtk_main_quit();
+}
+
+static WebKitWebView *create_popup_web_view(WebKitWebView *source, WebKitNavigationAction *action, gpointer data) {
 	(void)action;
-	(void)data;
+	unsigned int *window_count = data;
 	GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	GtkWidget *view_widget = webkit_web_view_new_with_related_view(source);
-	WebKitWebView *view = WEBKIT_WEB_VIEW(view_widget);
+	WebKitUserContentManager *manager = webkit_user_content_manager_new();
+	webkit_user_content_manager_register_script_message_handler(manager, "gitdesk");
+	WebKitWebView *view = g_object_new(WEBKIT_TYPE_WEB_VIEW,
+		"related-view", source, "user-content-manager", manager, NULL);
+	g_signal_connect(manager, "script-message-received::gitdesk", G_CALLBACK(on_native_message), view);
+	g_object_unref(manager);
 	configure_web_view(view);
-	gtk_window_set_title(GTK_WINDOW(window), "GitDesk Branch Review");
+	gtk_window_set_title(GTK_WINDOW(window), "GitDesk");
 	gtk_window_set_default_size(GTK_WINDOW(window), 1480, 900);
 	gtk_window_set_position(GTK_WINDOW(window), GTK_WIN_POS_CENTER);
-	gtk_container_add(GTK_CONTAINER(window), view_widget);
-	g_signal_connect(view, "create", G_CALLBACK(create_review_web_view), NULL);
-	g_signal_connect(view, "ready-to-show", G_CALLBACK(show_review_window), window);
-	g_signal_connect(view, "close", G_CALLBACK(close_review_window), window);
+	gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
+	++(*window_count);
+	g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), window_count);
+	g_signal_connect(view, "create", G_CALLBACK(create_popup_web_view), window_count);
+	g_signal_connect(view, "ready-to-show", G_CALLBACK(show_popup_window), window);
+	g_signal_connect(view, "close", G_CALLBACK(close_popup_window), window);
 	g_signal_connect(view, "notify::title", G_CALLBACK(update_window_title), window);
 	return view;
 }
@@ -90,8 +102,9 @@ static int run_gitdesk(const char *title, const char *url, int width, int height
 	GtkWidget *view_widget = webkit_web_view_new_with_user_content_manager(manager);
 	WebKitWebView *view = WEBKIT_WEB_VIEW(view_widget);
 	g_signal_connect(manager, "script-message-received::gitdesk", G_CALLBACK(on_native_message), view);
-	g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
-	g_signal_connect(view, "create", G_CALLBACK(create_review_web_view), NULL);
+	unsigned int window_count = 1;
+	g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), &window_count);
+	g_signal_connect(view, "create", G_CALLBACK(create_popup_web_view), &window_count);
 	g_signal_connect(view, "notify::title", G_CALLBACK(update_window_title), window);
 	gtk_window_set_title(GTK_WINDOW(window), title);
 	gtk_window_set_default_size(GTK_WINDOW(window), width, height);

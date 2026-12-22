@@ -348,7 +348,7 @@ func TestWriteGitErrorDoesNotOfferForcePushForOtherPushFailures(t *testing.T) {
 }
 
 func TestActionLockClassification(t *testing.T) {
-	for _, name := range []string{"stage", "pull", "branch-switch", "gh-pr-checkout"} {
+	for _, name := range []string{"stage", "pull", "branch-switch"} {
 		if !actionUsesIndex(name) {
 			t.Fatalf("expected %q to require an unlocked index", name)
 		}

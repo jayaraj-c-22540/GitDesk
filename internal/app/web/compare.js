@@ -115,7 +115,8 @@ async function api(path, options = {}) {
       request.body = JSON.stringify(request.body);
     }
     if ((request.method || "GET") !== "GET") headers["X-GitDesk-Token"] = token;
-    const response = await fetch(path, request);
+    const workspace = window.location.pathname.match(/^\/windows\/\d+/)?.[0] || "";
+    const response = await fetch(workspace + path, request);
     let payload;
     try {
       payload = await response.json();
