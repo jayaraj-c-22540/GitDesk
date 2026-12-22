@@ -19,6 +19,8 @@
 
 ### Branch switching and saved work
 
+- Hover over the repository or branch selector to open its list without
+  moving keyboard focus. Click and keyboard access still work.
 - Dirty branch switches now ask whether to **Bring changes** to the destination or **Leave them here** on the current branch.
 - **Leave them here** saves tracked, staged, unstaged, and untracked work in a GitDesk-managed branch stash and switches with a clean working tree.
 - Returning to a branch no longer auto-restores its saved changes; GitDesk shows a **View stash** banner and requires an explicit Restore or Discard decision after review.

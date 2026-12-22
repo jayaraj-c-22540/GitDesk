@@ -3000,7 +3000,14 @@ function closePopover() {
   window.gitdeskMotion.closeOverlay($("#popover"), 140);
 }
 
-function repositoryPopover(anchor) {
+const selectorPopoverPanel = $("#popover");
+let hoverSelector;
+let selectorOpenTimer;
+let selectorCloseTimer;
+
+function repositoryPopover(anchor, { hover = false } = {}) {
+  hoverSelector = hover ? anchor : null;
+  if (state.popoverAnchor === anchor) return;
   const recent = state.app?.recent || [];
   openPopover(
     anchor,
@@ -3008,8 +3015,13 @@ function repositoryPopover(anchor) {
   );
 }
 
-function branchPopover(anchor) {
+function branchPopover(anchor, { hover = false } = {}) {
   const repo = state.app.repository;
+  hoverSelector = hover ? anchor : null;
+  if (!hover && state.popoverAnchor === anchor) {
+    $("#branchFilter").focus();
+    return;
+  }
   const locals = repo.branches.filter((b) => !b.remote),
     remotes = repo.branches.filter((b) => b.remote);
   openPopover(
@@ -3017,8 +3029,52 @@ function branchPopover(anchor) {
     `<div class="popover-search"><input id="branchFilter" placeholder="Filter branches"></div><div id="branchItems"><div class="popover-section">Local branches</div>${locals.map(branchItem).join("")}<div class="popover-section">Remote branches</div>${remotes.map(branchItem).join("")}</div><div class="popover-divider"></div><button class="popover-item" data-command="new-branch">New branch…</button><button class="popover-item" data-command="compare">Compare branches…</button><button class="popover-item" data-command="branches">Manage branches…</button>`,
     370,
   );
-  setTimeout(() => $("#branchFilter")?.focus(), 0);
+  if (!hover) $("#branchFilter").focus();
 }
+
+function scheduleSelectorClose(anchor) {
+  if (!anchor || hoverSelector !== anchor || state.popoverAnchor !== anchor) return;
+  clearTimeout(selectorCloseTimer);
+  selectorCloseTimer = setTimeout(() => {
+    if (hoverSelector === anchor && state.popoverAnchor === anchor &&
+        !selectorPopoverPanel.contains(document.activeElement)) closePopover();
+  }, 260);
+}
+
+function enableSelectorHover(selector, open, available = () => true) {
+  selector.addEventListener("pointerenter", (event) => {
+    if (event.pointerType !== "mouse") return;
+    clearTimeout(selectorOpenTimer);
+    if (state.popoverAnchor === selector) {
+      clearTimeout(selectorCloseTimer);
+      return;
+    }
+    selectorOpenTimer = setTimeout(() => {
+      const switchingHover = hoverSelector && state.popoverAnchor === hoverSelector &&
+        !selectorPopoverPanel.contains(document.activeElement);
+      if (!selector.disabled && available() &&
+          (switchingHover || selectorPopoverPanel.classList.contains("hidden")) &&
+          !$("#modalLayer:not(.hidden), #drawerLayer:not(.hidden)")) {
+        open(selector, { hover: true });
+      }
+    }, 180);
+  });
+  selector.addEventListener("pointerleave", (event) => {
+    if (event.pointerType !== "mouse") return;
+    clearTimeout(selectorOpenTimer);
+    scheduleSelectorClose(selector);
+  });
+}
+
+enableSelectorHover($(".repository-selector"), repositoryPopover);
+enableSelectorHover($(".branch-selector"), branchPopover, workspaceRepository);
+selectorPopoverPanel.addEventListener("pointerleave", (event) => {
+  if (event.pointerType === "mouse") scheduleSelectorClose(hoverSelector);
+});
+selectorPopoverPanel.addEventListener("pointerenter", (event) => {
+  if (event.pointerType === "mouse" && hoverSelector === state.popoverAnchor)
+    clearTimeout(selectorCloseTimer);
+});
 
 function branchItem(b) {
   return `<button class="popover-item" data-switch-branch="${html(b.name)}" data-filter-value="${html(b.name.toLowerCase())}">${icon("git-branch", "selector-icon")}<span><strong>${html(b.name)}</strong><small>${html(b.upstream || shortOID(b.oid))}</small></span>${b.current ? `<span class="checkmark">${icon("check")}</span>` : ""}</button>`;

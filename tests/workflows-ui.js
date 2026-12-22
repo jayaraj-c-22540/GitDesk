@@ -1070,6 +1070,56 @@ async function verifyChangesContextMenu() {
   assert.equal(git(repo, "diff", "--cached", "--name-only"), "");
 }
 
+async function verifySelectorHover() {
+  const repo = fixture("branch hover");
+  git(repo, "branch", "feature");
+  await open(repo);
+  const selector = page.locator(".branch-selector");
+  const branches = page.locator("#popover");
+  const filter = branches.locator("#branchFilter");
+  const feature = branches.locator('[data-switch-branch="feature"]');
+  const repository = page.locator(".repository-selector");
+  const recent = branches.locator(`[data-open-path=${JSON.stringify(repo)}]`);
+  await repository.focus();
+  await repository.hover();
+  await recent.waitFor();
+  assert(await repository.evaluate((node) => node === document.activeElement), "repository hover stole keyboard focus");
+  await recent.hover();
+  await page.waitForTimeout(300);
+  assert(await recent.isVisible(), "repository list closed while the pointer was inside it");
+  await repository.hover();
+  await selector.focus();
+  await selector.hover();
+  await feature.waitFor();
+  assert.equal(await repository.getAttribute("aria-expanded"), "false");
+  assert.equal(await selector.getAttribute("aria-expanded"), "true");
+  assert(await selector.evaluate((node) => node === document.activeElement), "hover stole keyboard focus");
+  await feature.hover();
+  await page.waitForTimeout(300);
+  assert(await feature.isVisible(), "branch list closed while the pointer was inside it");
+  await page.locator("#appVersion").hover();
+  await branches.waitFor({ state: "hidden" });
+  assert.equal(await selector.getAttribute("aria-expanded"), "false");
+
+  await selector.hover();
+  await feature.waitFor();
+  await selector.click();
+  assert(await filter.evaluate((node) => node === document.activeElement), "click did not focus branch search");
+  await filter.fill("feature");
+  await feature.click();
+  await ready();
+  assert.equal(git(repo, "branch", "--show-current"), "feature");
+
+  await repository.hover();
+  await recent.waitFor();
+  await repository.click();
+  await page.locator("#appVersion").hover();
+  await page.waitForTimeout(300);
+  assert(await recent.isVisible(), "click-opened repository list closed on pointer leave");
+  await page.keyboard.press("Escape");
+  await branches.waitFor({ state: "hidden" });
+}
+
 async function verifyCleanChangesSidebar() {
   const repo = fixture("clean changes sidebar");
   const name = "file with spaces.txt";
@@ -1080,6 +1130,16 @@ async function verifyCleanChangesSidebar() {
   const toolbar = page.locator("#changesToolbar");
   const commitForm = page.locator("#commitForm");
   await clean.waitFor();
+  await page.waitForFunction(() => {
+    const list = document.querySelector("#fileList");
+    const notice = list.querySelector('[data-empty-kind="clean"]');
+    const area = list.getBoundingClientRect();
+    const title = notice.firstElementChild.getBoundingClientRect();
+    const description = notice.lastElementChild.getBoundingClientRect();
+    return getComputedStyle(notice).textAlign === "center" &&
+      Math.abs((title.left + title.right) / 2 - (area.left + area.right) / 2) <= 1 &&
+      Math.abs((title.top + description.bottom) / 2 - (area.top + area.bottom) / 2) <= 1;
+  });
   await search.waitFor({ state: "hidden" });
   await toolbar.waitFor({ state: "hidden" });
   await commitForm.waitFor({ state: "hidden" });
@@ -1695,6 +1755,7 @@ async function main() {
     return;
   }
   if (process.argv.includes("--branch-stashes-only")) {
+    await check("Repository and branch selectors open on hover without taking keyboard focus", verifySelectorHover);
     await open(repo);
     await check("One-click stash and branch switch saves share the same list", () => verifyBranchStashList(repo));
     return;
@@ -1853,6 +1914,7 @@ async function main() {
   });
   await check("Changes file right-click opens the file actions menu", verifyChangesContextMenu);
   await check("Clean Changes sidebar hides file controls but keeps saved stashes", verifyCleanChangesSidebar);
+  await check("Repository and branch selectors open on hover without taking keyboard focus", verifySelectorHover);
   await open(repo);
   await check("File search, scopes, stage/unstage, mixed state and bulk controls", async () => {
     write(repo, "file with spaces.txt", "base\nstaged addition\n");

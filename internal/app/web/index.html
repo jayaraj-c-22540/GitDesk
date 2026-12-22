@@ -54,6 +54,8 @@
         <button
           class="selector repository-selector"
           data-command="repository-picker"
+          aria-expanded="false"
+          aria-controls="popover"
         >
           <svg class="icon selector-icon" aria-hidden="true"><use href="/assets/icons.svg#icon-repository"></use></svg>
           <span class="selector-text"
@@ -75,6 +77,8 @@
         <button
           class="selector branch-selector"
           data-command="branch-picker"
+          aria-expanded="false"
+          aria-controls="popover"
           disabled
         >
           <svg class="icon selector-icon" aria-hidden="true"><use href="/assets/icons.svg#icon-git-branch"></use></svg>

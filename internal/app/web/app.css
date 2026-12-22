@@ -644,6 +644,13 @@ input[type="checkbox"] {
   min-height: 80px;
   flex: 1 1 auto;
 }
+.changes-panel .file-list > [data-empty-kind="clean"] {
+  box-sizing: border-box;
+  min-height: 100%;
+  display: grid;
+  align-content: center;
+  padding: 16px 18px;
+}
 .file-row {
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr) auto;
