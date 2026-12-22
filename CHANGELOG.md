@@ -13,9 +13,9 @@
   keeps navigation instant.
 - Open file actions by right-clicking a Changes row. The list stays sorted by
   path during staging, and the Changes and History tabs fill the sidebar width.
-- Hide changed-file search, filters, and bulk actions when the working tree is
-  clean. Keep them available when a filter matches no files, and keep saved
-  stashes and Git operation banners accessible.
+- Hide changed-file search, filters, bulk actions, and the commit form when
+  the working tree is clean. Keep them available when a filter matches no
+  files, and keep saved stashes and Git operation banners accessible.
 
 ### Branch switching and saved work
 

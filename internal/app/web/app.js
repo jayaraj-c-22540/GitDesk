@@ -1432,6 +1432,7 @@ function renderFiles(files, preserveSelection) {
   const clean = files.length === 0;
   $("#changesSearch").classList.toggle("hidden", clean);
   $("#changesToolbar").classList.toggle("hidden", clean);
+  $("#commitForm").classList.toggle("hidden", clean);
   const conflictCount = files.filter((file) => file.conflicted).length;
   $("#overviewConflicts").textContent = conflictCount;
   $("#changesOverview").classList.toggle("hidden", !conflictCount);
@@ -4700,7 +4701,7 @@ document.addEventListener("keydown", (event) => {
   if (!(event.ctrlKey || event.metaKey)) return;
   const key = event.key.toLowerCase();
   const repo = workspaceRepository();
-  if (key === "enter" && repo) {
+  if (key === "enter" && repo?.files.length) {
     event.preventDefault();
     $("#commitForm").requestSubmit();
   } else if (key === "k") {
@@ -4739,7 +4740,7 @@ document.addEventListener("keydown", (event) => {
   } else if (key === "g" && event.shiftKey && repo) {
     event.preventDefault();
     commands["open-remote"]();
-  } else if (key === "g" && repo) {
+  } else if (key === "g" && repo?.files.length) {
     event.preventDefault();
     $('[data-tab="changes"]').click();
     $("#commitSummary").focus();

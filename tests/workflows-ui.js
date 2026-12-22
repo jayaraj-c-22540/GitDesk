@@ -1078,9 +1078,11 @@ async function verifyCleanChangesSidebar() {
   const clean = list.getByText("Working tree is clean", { exact: true });
   const search = page.locator("#fileFilter");
   const toolbar = page.locator("#changesToolbar");
+  const commitForm = page.locator("#commitForm");
   await clean.waitFor();
   await search.waitFor({ state: "hidden" });
   await toolbar.waitFor({ state: "hidden" });
+  await commitForm.waitFor({ state: "hidden" });
   await clean.click({ button: "right" });
   assert.equal(await page.locator("#popover").isVisible(), false);
 
@@ -1091,6 +1093,8 @@ async function verifyCleanChangesSidebar() {
   await search.fill("no matching path");
   await list.getByText("No matching files", { exact: true }).waitFor();
   assert(await toolbar.isVisible(), "bulk toolbar disappeared on an empty filter result");
+  await commitForm.locator("#commitSummary").fill("Draft summary");
+  await commitForm.locator("#commitDescription").fill("Draft description");
   await page.locator("#clearFileFilter").click();
   await row(name).waitFor();
 
@@ -1098,8 +1102,17 @@ async function verifyCleanChangesSidebar() {
   await clean.waitFor();
   await search.waitFor({ state: "hidden" });
   await toolbar.waitFor({ state: "hidden" });
+  await commitForm.waitFor({ state: "hidden" });
   await page.locator("#viewBranchStashButton").click();
   await page.locator(".branch-stash-card").waitFor();
+  await page.locator("#backFromBranchStashes").click();
+
+  write(repo, name, "new unstaged change\n");
+  await refresh();
+  await commitForm.waitFor();
+  assert.equal(await commitForm.locator("#commitSummary").inputValue(), "Draft summary");
+  assert.equal(await commitForm.locator("#commitDescription").inputValue(), "Draft description");
+  assert(await page.locator("#commitButton").isDisabled(), "unstaged changes enabled the commit button");
 }
 
 async function verifyDiffSearch() {
