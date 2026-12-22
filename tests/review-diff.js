@@ -124,6 +124,20 @@ try {
   toggle(cancelled, "+STAGED ONLY", true);
   assert.equal(git(cancelled, "status", "--porcelain"), "");
 
+  const blankLines = fixture("blank-line-alignment", "heading\nparagraph\n\nnext\n");
+  fs.writeFileSync(path.join(blankLines, name), "heading\nparagraph\nstaged edit\n\nnext\n");
+  git(blankLines, "add", ".");
+  fs.writeFileSync(path.join(blankLines, name), "heading\nparagraph\nstaged edit\n\n\nnext\n");
+  lines = review(blankLines);
+  assert(!lines.some((line) => line.raw === "Staged changes" || line.raw === "Working changes"));
+  assert(lines.some((line) => line.raw === "+staged edit" && line.staged));
+  const blank = lines.find((line) => line.raw === "+" && line.reviewSource === "working");
+  assert(blank && blank.stageable !== false);
+  const updated = toggle(blankLines, "+", false);
+  assert(updated.some((line) => line.raw === "+" && line.staged));
+  assert.equal(git(blankLines, "diff", "--"), "");
+  assert.equal(git(blankLines, "show", `:${name}`), "heading\nparagraph\nstaged edit\n\n\nnext\n");
+
   const noNewline = fixture("no-newline", "base\n");
   fs.writeFileSync(path.join(noNewline, name), "base\nFIRST\nLAST");
   toggle(noNewline, "+LAST", false);

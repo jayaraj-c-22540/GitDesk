@@ -918,6 +918,31 @@ async function verifyCompleteLineReview() {
     assert.equal(await buttons.first().getAttribute("aria-checked"), "false");
     await page.evaluate(() => { delete window.qaCheckboxNode; });
   }
+
+  const blanks = fixture("checkbox blank line alignment");
+  write(blanks, name, "heading\nparagraph\n\nnext\n");
+  git(blanks, "commit", "-am", "Blank line baseline");
+  const edited = "heading\nparagraph\nstaged edit\n\n\nnext\n";
+  write(blanks, name, edited);
+  await open(blanks);
+  await file(name);
+  const diff = page.locator("#diffView");
+  const buttons = diff.locator("[data-diff-select]");
+  assert.equal(await buttons.count(), 2);
+  const nextCheckbox = await buttons.last().elementHandle();
+  await buttons.first().click();
+  await ready();
+  assert(await buttons.last().evaluate((node, previous) => node === previous, nextCheckbox),
+    "staging an adjacent insertion moved the next checkbox");
+  await nextCheckbox.dispose();
+  assert.equal(await buttons.count(), 2);
+  assert.equal(await buttons.first().getAttribute("aria-checked"), "true");
+  assert.equal(await buttons.last().getAttribute("aria-checked"), "false");
+  await buttons.last().click();
+  await ready();
+  assert.equal(git(blanks, "diff", "--"), "");
+  assert.equal(fs.readFileSync(path.join(blanks, name), "utf8"), edited);
+  assert.equal(await page.locator("#toastStack").getByText("Unable to show diff").count(), 0);
 }
 
 async function verifyInterfaceMotion() {

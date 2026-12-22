@@ -1983,33 +1983,89 @@ function diffRequiresFileStaging(text) {
   return (text.match(/^diff --git /gm) || []).length > 1 || /^Submodule /m.test(text);
 }
 
+// Git can place an inserted or deleted line anywhere in a consecutive run
+// of identical lines. Match only within that run, never across an anchor.
+function matchRepeatedReviewLines(combined, kind, unmatched, candidates, assign) {
+  if (!unmatched.length) return true;
+  if (combined.lines.some((line) => line.raw.startsWith("\\ No newline"))) return false;
+  const side = kind === "add" ? "right" : "left";
+  const runs = new Map();
+  let previous;
+  let run;
+  for (const line of combined.lines) {
+    if (!Number.isInteger(line[side])) continue;
+    const text = line.raw.slice(1);
+    if (!previous || line[side] !== previous[side] + 1 || text !== run.text || line.hunkIndex !== previous.hunkIndex) {
+      run = { text, missing: [], candidates: [] };
+    }
+    runs.set(line[side], run);
+    previous = line;
+  }
+  const missingRuns = new Set();
+  for (const line of unmatched) {
+    const group = runs.get(line[side]);
+    if (!group) return false;
+    group.missing.push(line);
+    missingRuns.add(group);
+  }
+  for (const candidate of candidates) {
+    const group = runs.get(candidate.number);
+    if (missingRuns.has(group) && candidate.line.raw.slice(1) === group.text)
+      group.candidates.push(candidate);
+  }
+  for (const group of missingRuns) {
+    if (group.missing.length !== group.candidates.length) return false;
+    group.candidates.sort((a, b) => a.number - b.number);
+    if (group.candidates.some((candidate, i) => i && candidate.number === group.candidates[i - 1].number))
+      return false;
+    group.missing.forEach((line, i) => assign(line, group.candidates[i].source, group.candidates[i].line));
+  }
+  return true;
+}
+
 function prepareWorkingReview(data) {
   const parseSnapshot = (text) => text ? parseDiff(text) : { lines: [], additions: 0, deletions: 0 };
   const parsed = parseSnapshot(data.diff);
   const staged = parseSnapshot(data.stagedDiff);
   const working = parseSnapshot(data.workingDiff);
   const fileLevelOnly = [data.diff, data.stagedDiff, data.workingDiff].some(diffRequiresFileStaging);
-  if (fileLevelOnly) {
+  const separateSnapshots = () => {
     const lines = [];
-    for (const [label, snapshot] of [["Staged snapshot", staged], ["Working snapshot", working]]) {
+    for (const [source, snapshot] of [["staged", staged], ["working", working]]) {
       if (!snapshot.lines.length) continue;
+      const label = source === "staged" ? "Staged changes" : "Working changes";
       lines.push({ raw: label, kind: "meta", visible: true, left: "", right: "", index: lines.length });
       const offset = lines.length;
-      for (const line of snapshot.lines)
-        lines.push({ ...line, index: lines.length, hunkIndex: line.hunkIndex >= 0 ? line.hunkIndex + offset : -1, stageable: false });
+      for (const line of snapshot.lines) {
+        lines.push({
+          ...line,
+          index: lines.length,
+          hunkIndex: line.hunkIndex >= 0 ? line.hunkIndex + offset : -1,
+          stageable: !fileLevelOnly && isSelectableDiffLine(line),
+          staged: source === "staged",
+          reviewSource: source,
+          reviewIndex: line.index,
+        });
+      }
     }
     return {
       parsed: { lines, additions: staged.additions + working.additions, deletions: staged.deletions + working.deletions },
       text: data.diff || data.stagedDiff || data.workingDiff, staged, working, fingerprint: data.fingerprint,
-      warning: "This nested or type-changing diff uses file-level staging. Use the file checkbox.",
+      warning: fileLevelOnly ? "This nested or type-changing diff uses file-level staging. Use the file checkbox." : "",
     };
-  }
+  };
+  if (fileLevelOnly) return separateSnapshots();
   const changed = (diff, kind, key) => new Map(diff.lines.filter((line) => line.kind === kind).map((line) => [line[key], line]));
   const stagedAdded = changed(staged, "add", "right"), stagedDeleted = changed(staged, "del", "left");
   const workingAdded = changed(working, "add", "right"), workingDeleted = changed(working, "del", "left");
   const toIndex = mapDiffNumbers(staged, parsed.lines.filter((line) => line.kind === "del").map((line) => line.left));
   const fromWorking = mapDiffNumbers(working, parsed.lines.filter((line) => line.kind === "add").map((line) => line.right), true);
   const represented = { staged: new Set(), working: new Set() };
+  const unmatched = { add: [], del: [] };
+  const assign = (line, source, original) => {
+    Object.assign(line, { staged: source === "staged", reviewSource: source, reviewIndex: original.index });
+    represented[source].add(original.index);
+  };
   const same = (a, b) => a && b && (a.raw === b.raw || data.whitespace && a.raw.replace(/\s/g, "") === b.raw.replace(/\s/g, ""));
   for (const line of parsed.lines) {
     if (!isSelectableDiffLine(line)) continue;
@@ -2025,9 +2081,21 @@ function prepareWorkingReview(data) {
     } else {
       source = "working"; original = workingDeleted.get(toIndex.get(line.left));
     }
-    if (!same(line, original)) throw new Error("The staged and working diff could not be matched. Refresh the repository and try again.");
-    Object.assign(line, { staged: source === "staged", reviewSource: source, reviewIndex: original.index });
-    represented[source].add(original.index);
+    if (same(line, original) && !represented[source].has(original.index)) assign(line, source, original);
+    else unmatched[line.kind].push(line);
+  }
+
+  if (unmatched.add.length || unmatched.del.length) {
+    const candidates = (diff, source, positions) => [...diff].flatMap(([number, line]) =>
+      represented[source].has(line.index) ? [] : [{ line, source, number: positions ? positions.get(number) : number }]);
+    if (unmatched.add.length && !matchRepeatedReviewLines(parsed, "add", unmatched.add, [
+      ...candidates(workingAdded, "working"),
+      ...candidates(stagedAdded, "staged", mapDiffNumbers(working, [...stagedAdded.keys()])),
+    ], assign)) return separateSnapshots();
+    if (unmatched.del.length && !matchRepeatedReviewLines(parsed, "del", unmatched.del, [
+      ...candidates(stagedDeleted, "staged"),
+      ...candidates(workingDeleted, "working", mapDiffNumbers(staged, [...workingDeleted.keys()], true)),
+    ], assign)) return separateSnapshots();
   }
   for (const [source, diff, label] of [
     ["staged", staged, "Staged changes not present in the working version"],
