@@ -778,6 +778,43 @@ func (r Runner) SwitchBranch(target string, remote bool, mode string, pinned ...
 	return out, nil
 }
 
+func (r Runner) CherryPickToBranch(ref, branch string) (string, error) {
+	if err := ValidateRef(branch); err != nil {
+		return "", err
+	}
+	oid, err := r.ResolveCommit(ref)
+	if err != nil {
+		return "", err
+	}
+	target, err := r.Run("show-ref", "--hash", "--verify", "refs/heads/"+branch)
+	if err != nil {
+		return "", fmt.Errorf("cannot find local destination branch %q: %w", branch, err)
+	}
+	if _, err := r.Run("merge-base", "--is-ancestor", oid, strings.TrimSpace(target)); err == nil {
+		return "", fmt.Errorf("branch %q already contains this commit", branch)
+	} else {
+		var gitErr *Error
+		if !errors.As(err, &gitErr) || gitErr.Code != 1 {
+			return "", err
+		}
+	}
+	state, err := r.WorkingTreeState()
+	if err != nil {
+		return "", err
+	}
+	if state.Operation != "" || state.HasChanges {
+		return "", errors.New("finish the current Git operation and commit or stash your changes before cherry-picking to another branch")
+	}
+	if _, err := r.Run("switch", "--no-guess", "--no-overwrite-ignore", "--", branch); err != nil {
+		return "", err
+	}
+	out, err := r.Run("cherry-pick", oid)
+	if err != nil {
+		return "", fmt.Errorf("switched to %q, but cherry-pick did not complete: %w", branch, err)
+	}
+	return out, nil
+}
+
 // SaveCurrentBranchStash saves the index and working tree, including untracked files.
 func (r Runner) SaveCurrentBranchStash() (string, error) {
 	branch, err := r.Run("symbolic-ref", "--quiet", "--short", "HEAD")

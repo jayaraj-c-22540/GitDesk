@@ -1244,6 +1244,69 @@ async function verifyCleanChangesSidebar() {
   await page.keyboard.press("Escape");
 }
 
+async function verifyCherryPickDestination() {
+  const repo = fixture("history cherry-pick");
+  git(repo, "branch", "destination");
+  git(repo, "switch", "-c", "conflict-destination");
+  write(repo, "picked.txt", "from destination\n");
+  git(repo, "add", "picked.txt");
+  git(repo, "commit", "-m", "Conflicting change");
+  const conflictHead = git(repo, "rev-parse", "HEAD");
+  git(repo, "switch", "main");
+  write(repo, "picked.txt", "from source\n");
+  git(repo, "add", "picked.txt");
+  git(repo, "commit", "-m", "Commit to cherry-pick");
+  const source = git(repo, "rev-parse", "HEAD");
+  git(repo, "branch", "already-applied");
+  await open(repo);
+  const openCherryPick = async () => {
+    await page.locator('[data-tab="history"]').click();
+    await page.locator(".history-item").filter({ hasText: "Commit to cherry-pick" }).click({ button: "right" });
+    await page.locator("#popover").getByRole("button", { name: "Cherry-pick commit…" }).click();
+  };
+  await openCherryPick();
+  const target = page.getByLabel("Destination branch");
+  const submitButton = page.getByRole("button", { name: "Switch and cherry-pick" });
+  await target.waitFor();
+  assert.equal(await target.locator('option[value="main"]').count(), 0, "source branch was offered as a destination");
+
+  await target.selectOption("already-applied");
+  await submitButton.click();
+  await page.locator("#toastStack .error").getByText(/already contains this commit/).waitFor();
+  assert.equal(git(repo, "branch", "--show-current"), "main");
+
+  write(repo, "keep.txt", "uncommitted work\n");
+  await target.selectOption("destination");
+  await submitButton.click();
+  await page.locator("#toastStack .error").getByText(/commit or stash your changes/).waitFor();
+  assert.equal(git(repo, "branch", "--show-current"), "main");
+  assert.equal(fs.readFileSync(path.join(repo, "keep.txt"), "utf8"), "uncommitted work\n");
+  fs.unlinkSync(path.join(repo, "keep.txt"));
+
+  await submitButton.click();
+  await page.locator("#modalLayer").waitFor({ state: "hidden" });
+  await ready();
+  assert.equal(git(repo, "branch", "--show-current"), "destination");
+  assert.equal(git(repo, "log", "-1", "--format=%s"), "Commit to cherry-pick");
+  assert.equal(git(repo, "show", "HEAD:picked.txt"), "from source");
+  assert.equal(git(repo, "rev-parse", "main"), source);
+  assert.equal(await page.locator("#branchName").innerText(), "destination");
+
+  git(repo, "switch", "main");
+  await refresh();
+  await openCherryPick();
+  await target.selectOption("conflict-destination");
+  await submitButton.click();
+  await page.locator("#modalLayer").waitFor({ state: "hidden" });
+  const operation = page.locator("#operationBanner");
+  await operation.getByText("cherry-pick", { exact: true }).waitFor();
+  assert.equal(git(repo, "branch", "--show-current"), "conflict-destination");
+  assert.equal(git(repo, "rev-parse", "HEAD"), conflictHead);
+  await operation.getByRole("button", { name: "Abort" }).click();
+  await operation.waitFor({ state: "hidden" });
+  assert.equal(git(repo, "status", "--porcelain"), "");
+}
+
 async function verifyDiffSearch() {
   const repo = fixture("search within diff");
   const first = "first.txt", second = "second.txt";
@@ -1992,6 +2055,10 @@ async function main() {
     await check("Clean Changes sidebar hides file controls but keeps saved stashes", verifyCleanChangesSidebar);
     return;
   }
+  if (process.argv.includes("--cherry-pick-only")) {
+    await check("Cherry-pick from History to a selected destination branch", verifyCherryPickDestination);
+    return;
+  }
   if (process.argv.includes("--diff-search-only")) {
     await check("Text search within diffs and branch review", verifyDiffSearch);
     return;
@@ -2116,6 +2183,7 @@ async function main() {
   });
   await check("Changes file right-click opens the file actions menu", verifyChangesContextMenu);
   await check("Clean Changes sidebar hides file controls but keeps saved stashes", verifyCleanChangesSidebar);
+  await check("Cherry-pick from History to a selected destination branch", verifyCherryPickDestination);
   await check("Repository and branch selectors open on hover without taking keyboard focus", verifySelectorHover);
   await open(repo);
   await check("File search, scopes, stage/unstage, mixed state and bulk controls", async () => {

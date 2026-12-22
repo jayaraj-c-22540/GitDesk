@@ -2950,7 +2950,7 @@ async function perform(
       await reviewForcePush(values, error);
       return false;
     }
-    if (name === "resolve-divergence") await refresh({ quiet: true });
+    if (name === "resolve-divergence" || name === "cherry-pick") await refresh({ quiet: true });
     const handled = await handleGitOperationError(error, () =>
       perform(name, values, success, { refreshState, refreshHistory, notify }),
     );
@@ -3487,12 +3487,32 @@ const dialogs = {
     });
   },
   cherryPick(ref = "") {
+    const destinations = ref
+      ? state.app.repository.branches.filter((branch) => !branch.remote && !branch.current)
+      : [];
     showModal({
       title: "Cherry-pick a commit",
-      body: `<form class="form-grid">${field("ref", "Commit SHA or reference", ref, { required: true })}</form>`,
-      submit: "Cherry-pick",
-      onSubmit: (v) => perform("cherry-pick", v, "Commit cherry-picked"),
+      body: ref
+        ? `<p>GitDesk will switch to the destination branch and apply commit <code>${html(shortOID(ref))}</code> there.</p>
+          ${destinations.length ? `<form class="form-grid"><div class="field">
+            <label for="cherryPickTarget">Destination branch</label>
+            <select id="cherryPickTarget" name="target" required>
+              <option value="">Choose a local branch</option>
+              ${destinations.map(({ name }) => `<option value="${html(name)}">${html(name)}</option>`).join("")}
+            </select>
+          </div></form>` : '<p class="notice">Create another local branch before cherry-picking from History.</p>'}`
+        : `<form class="form-grid">${field("ref", "Commit SHA or reference", "", { required: true })}</form>`,
+      submit: ref ? "Switch and cherry-pick" : "Cherry-pick",
+      onSubmit: async (values) => {
+        const ok = await perform("cherry-pick", ref ? { ref, target: values.target } : values, "Commit cherry-picked");
+        if (!ok && state.app?.repository?.operation === "cherry-pick") {
+          closeModal();
+          $('[data-tab="changes"]').click();
+        }
+        return ok;
+      },
     });
+    if (ref && !destinations.length) $("#modalSubmit").disabled = true;
   },
   reset(ref = "") {
     showModal({

@@ -1400,6 +1400,9 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		}
 		return g.Run("revert", q.Ref)
 	case "cherry-pick":
+		if q.Target != "" {
+			return g.CherryPickToBranch(q.Ref, q.Target)
+		}
 		if e := refOK(); e != nil {
 			return "", e
 		}
