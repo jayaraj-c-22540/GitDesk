@@ -7,6 +7,14 @@
 - Give the Settings dialog a gentler entrance and exit, including a backdrop
   fade, while keeping opening and closing immediate with reduced motion.
 
+### Push and sync
+
+- Fade the Fetch, Pull, and Push button when it disables and re-enables during
+  Git operations instead of changing opacity abruptly.
+- Ease the sync spinner back to its upright position when an operation ends.
+- Wait for both the spinner and progress bar to finish before fading the sync
+  button back to full brightness.
+
 ### Diff review and search
 
 - Highlight character-level edits in unified and side-by-side diffs.

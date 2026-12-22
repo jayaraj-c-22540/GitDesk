@@ -1623,6 +1623,28 @@ async function verifySyncButtonProgress(repo) {
   const icon = sync.locator(".selector-icon");
   const actionPattern = "**/api/action";
   const progressPattern = "**/api/progress?id=*";
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector("#syncButton")).opacity === "1");
+  await sync.evaluate((node) => {
+    window.qaSyncFades = [];
+    node.addEventListener("transitionrun", (event) => {
+      if (event.target === node && event.propertyName === "opacity" && !node.disabled) {
+        window.qaSyncFadeIn = {
+          progressHidden: getComputedStyle(node.querySelector(".sync-progress")).display === "none",
+          spinnerUpright: getComputedStyle(node.querySelector(".selector-icon")).transform === "none",
+        };
+      }
+    });
+    node.addEventListener("transitionend", (event) => {
+      if (event.target === node && event.propertyName === "opacity") {
+        window.qaSyncFades.push({
+          disabled: node.disabled,
+          opacity: Number(getComputedStyle(node).opacity),
+          duration: event.elapsedTime,
+        });
+      }
+    });
+  });
   let progress = "Connecting to remote";
   await page.route(progressPattern, (route) => route.fulfill({
     json: { ok: true, data: { message: progress } },
@@ -1641,11 +1663,16 @@ async function verifySyncButtonProgress(repo) {
     };
     await page.route(actionPattern, handle);
     try {
+      await page.evaluate(() => {
+        window.qaSyncFades.length = 0;
+        window.qaSyncFadeIn = null;
+      });
       progress = "Connecting to remote";
       await sync.click();
       await page.locator('#syncButton[data-sync-progress="indeterminate"]').waitFor();
       assert(await sync.isDisabled());
       assert.equal(await icon.evaluate((node) => getComputedStyle(node).animationName), "gitdesk-sync-spin");
+      await page.waitForFunction(() => window.qaSyncFades.length === 1);
 
       progress = "Receiving objects: 42% (42/100)";
       await page.locator('#syncButton[data-sync-progress="determinate"]').waitFor();
@@ -1657,19 +1684,50 @@ async function verifySyncButtonProgress(repo) {
         parseFloat(document.querySelector("#syncButton").style.getPropertyValue("--sync-progress")) > first,
       first);
       assert(await readProgress() < 100);
+      await icon.evaluate((node) => {
+        const spin = node.getAnimations().find((animation) => animation.animationName === "gitdesk-sync-spin");
+        spin.pause();
+        spin.currentTime = 250;
+      });
       release();
 
       if (fail) {
         await page.locator("#toastStack .error").getByText("Test fetch failed").waitFor();
-        assert.equal(await sync.getAttribute("data-sync-progress"), null);
       } else {
         await page.locator('#syncButton[data-sync-progress="complete"]').waitFor();
         assert.equal(await readProgress(), 100);
       }
-      assert.equal(await icon.evaluate((node) => getComputedStyle(node).animationName), "none");
+      const settle = await icon.evaluate((node) => {
+        const animation = node.getAnimations().find((item) => item.effect.getKeyframes().some((frame) => frame.transform));
+        if (!animation || animation instanceof CSSAnimation) return null;
+        const angleAt = (time) => {
+          animation.currentTime = time;
+          const { a, b } = new DOMMatrixReadOnly(getComputedStyle(node).transform);
+          return (Math.atan2(b, a) * 180 / Math.PI + 360) % 360;
+        };
+        const time = animation.currentTime;
+        const start = angleAt(0);
+        const middle = angleAt(animation.effect.getTiming().duration / 2);
+        animation.currentTime = time;
+        return { start, middle };
+      });
+      assert(settle && Math.abs(settle.start - 90) < 1 && settle.middle > settle.start,
+        `Spinner did not ease forward from its current angle: ${JSON.stringify(settle)}`);
       await sync.locator(".sync-progress").waitFor({ state: "hidden" });
       await ready();
       assert(await sync.isEnabled());
+      assert.equal(await sync.getAttribute("data-sync-progress"), null);
+      assert.equal(await icon.evaluate((node) => getComputedStyle(node).animationName), "none");
+      await page.waitForFunction(() => getComputedStyle(document.querySelector("#syncButton > .selector-icon")).transform === "none");
+      await page.waitForFunction(() => window.qaSyncFades.length === 2);
+      const [fadeOut, fadeIn] = await page.evaluate(() => window.qaSyncFades);
+      assert(fadeOut.disabled && fadeOut.opacity < 1);
+      assert(!fadeIn.disabled && fadeIn.opacity === 1);
+      assert.deepEqual(await page.evaluate(() => window.qaSyncFadeIn),
+        { progressHidden: true, spinnerUpright: true },
+        "The button started fading in before its progress and spinner finished");
+      assert([fadeOut, fadeIn].every(({ duration }) => duration >= 0.2 && duration <= 0.3),
+        `Expected 200–300 ms fades in both directions, got ${fadeOut.duration}s and ${fadeIn.duration}s`);
     } finally {
       release();
       await page.unroute(actionPattern, handle);

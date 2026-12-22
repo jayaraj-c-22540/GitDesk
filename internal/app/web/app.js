@@ -345,13 +345,28 @@ let syncProgressReset;
 
 function beginSyncProgress() {
   const button = $("#syncButton");
+  const icon = button.querySelector(".selector-icon");
+  const motion = window.gitdeskMotion;
   let displayed = 0;
-  let resetTimer;
+  const stopSpin = () => {
+    const transform = motion.reduced ? "none" : getComputedStyle(icon).transform;
+    button.removeAttribute("aria-busy");
+    if (transform === "none") return;
+    const matrix = new DOMMatrixReadOnly(transform);
+    const angle = Math.atan2(matrix.b, matrix.a) * 180 / Math.PI;
+    if (Math.abs(angle) < 1) return;
+    const upright = angle > 0 ? 360 : 0;
+    const duration = Math.max(180, (upright - angle) * 1.8);
+    button.dataset.syncSettling = "";
+    motion.run(icon, [
+      { transform: `rotate(${angle}deg)` },
+      { transform: `rotate(${upright}deg)` },
+    ], () => { delete button.dataset.syncSettling; }, duration, "cubic-bezier(.35,.35,.55,1)");
+  };
   const reset = (immediate = false) => {
-    clearTimeout(resetTimer);
     if (!immediate && button.dataset.syncProgress !== "resetting") {
       button.dataset.syncProgress = "resetting";
-      resetTimer = setTimeout(reset, 220);
+      syncProgressReset = setTimeout(reset, 220);
       return;
     }
     delete button.dataset.syncProgress;
@@ -360,6 +375,7 @@ function beginSyncProgress() {
   };
 
   clearTimeout(syncProgressReset);
+  motion.cancel(icon, true);
   reset(true);
   button.dataset.syncProgress = "indeterminate";
   button.setAttribute("aria-busy", "true");
@@ -378,17 +394,18 @@ function beginSyncProgress() {
     },
     finish(succeeded) {
       if (!succeeded) {
+        stopSpin();
         reset();
         return;
       }
       const complete = () => {
-        button.removeAttribute("aria-busy");
+        stopSpin();
         button.dataset.syncProgress = "complete";
         syncProgressReset = setTimeout(reset, 320);
       };
       button.dataset.syncProgress = "finishing";
       button.style.setProperty("--sync-progress", "100%");
-      if (window.gitdeskMotion.reduced) complete();
+      if (motion.reduced) complete();
       else {
         const duration = parseFloat(getComputedStyle(button).getPropertyValue("--sync-fill-duration"));
         const elapsed = performance.now() - started;

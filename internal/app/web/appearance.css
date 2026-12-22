@@ -335,11 +335,16 @@ button:not(:disabled):active,
 .repository-selector { flex: 0 1 300px; }
 .branch-selector { flex: 0 1 250px; }
 .worktree-selector { flex: 0 1 190px; }
-.sync-button {
+.repository-bar .selector.sync-button {
   --sync-fill-duration: 520ms;
   position: relative;
   flex: 0 1 250px;
   overflow: hidden;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease),
+    opacity 240ms ease-in-out;
 }
 
 .sync-progress {

@@ -233,7 +233,9 @@ select:focus-visible {
 .selector:hover:not(:disabled) {
   background: #252b32;
 }
-.selector:disabled {
+.selector:disabled,
+.sync-button[data-sync-progress],
+.sync-button[data-sync-settling] {
   opacity: 0.47;
 }
 .worktree-selector {
@@ -4844,7 +4846,6 @@ input, textarea, select {
 }
 
 /* Loading / visibility state smoothing */
-.is-busy .sync-button,
 .busy { transition: opacity var(--motion-fast) var(--motion-ease), filter var(--motion-fast) var(--motion-ease); }
 .branch-stash-banner:not(.hidden), .operation-banner:not(.hidden), .sync-summary:not(.hidden) {
   animation: gitdesk-strip-in var(--motion-normal) var(--motion-ease) both;

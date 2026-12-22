@@ -15,13 +15,13 @@
     if (complete) entry.finish();
   }
 
-  function run(node, frames, finish = () => {}, duration = 160) {
+  function run(node, frames, finish = () => {}, duration = 160, timing = easing) {
     cancel(node);
     if (preference.matches || !node.animate) {
       finish();
       return;
     }
-    const animation = node.animate(frames, { duration, easing, fill: "both" });
+    const animation = node.animate(frames, { duration, easing: timing, fill: "both" });
     const entry = { animation, finish };
     active.set(node, entry);
     animation.onfinish = () => {
@@ -167,6 +167,6 @@
       }
     }
   });
-  window.gitdeskMotion = { enter, beginContentChange, finishContentChange, setVisible, remove, removeRow, cancel, openOverlay, closeOverlay,
+  window.gitdeskMotion = { run, enter, beginContentChange, finishContentChange, setVisible, remove, removeRow, cancel, openOverlay, closeOverlay,
     get reduced() { return preference.matches; } };
 })();
