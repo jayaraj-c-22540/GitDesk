@@ -53,4 +53,10 @@ const divergedIndex = syncBlock.indexOf('action === "diverged"');
 const pullIndex = syncBlock.indexOf('action === "pull"');
 assert.ok(divergedIndex >= 0 && divergedIndex < pullIndex, "divergence must be handled before pull");
 
+const progressBlock = sourceBlock("function beginSyncProgress()", "async function remoteOperation");
+assert.match(progressBlock, /minimumVisible = 650/);
+assert.match(progressBlock, /["']resetting["']/);
+assert.match(progressBlock, /["']finishing["']/);
+assert.match(progressBlock, /["']complete["']/);
+
 console.log("Diverged sync routing regression passed.");

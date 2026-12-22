@@ -336,7 +336,7 @@ button:not(:disabled):active,
 .branch-selector { flex: 0 1 250px; }
 .worktree-selector { flex: 0 1 190px; }
 .sync-button {
-  --sync-fill-duration: 150ms;
+  --sync-fill-duration: 520ms;
   position: relative;
   flex: 0 1 250px;
   overflow: hidden;
@@ -350,6 +350,7 @@ button:not(:disabled):active,
   overflow: hidden;
   background: var(--accent-soft);
   pointer-events: none;
+  transition: opacity 220ms var(--motion-ease);
 }
 
 .sync-button[data-sync-progress] .sync-progress {
@@ -362,12 +363,21 @@ button:not(:disabled):active,
   width: var(--sync-progress, 0%);
   height: 100%;
   background: var(--accent);
-  transition: width var(--sync-fill-duration) var(--motion-ease);
+  transition: width 280ms cubic-bezier(.22, .61, .36, 1);
 }
 
 .sync-button[data-sync-progress="indeterminate"] .sync-progress::after {
   width: 25%;
   animation: gitdesk-progress 1.15s ease-in-out infinite;
+}
+
+.sync-button[data-sync-progress="finishing"] .sync-progress::after {
+  transition-duration: var(--sync-fill-duration);
+  transition-timing-function: cubic-bezier(.22, .61, .36, 1);
+}
+
+.sync-button[data-sync-progress="resetting"] .sync-progress {
+  opacity: 0;
 }
 
 .sync-button[aria-busy="true"] > .selector-icon {

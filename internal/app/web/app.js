@@ -346,16 +346,24 @@ let syncProgressReset;
 function beginSyncProgress() {
   const button = $("#syncButton");
   let displayed = 0;
-  const reset = () => {
+  let resetTimer;
+  const reset = (immediate = false) => {
+    clearTimeout(resetTimer);
+    if (!immediate && button.dataset.syncProgress !== "resetting") {
+      button.dataset.syncProgress = "resetting";
+      resetTimer = setTimeout(reset, 220);
+      return;
+    }
     delete button.dataset.syncProgress;
     button.removeAttribute("aria-busy");
     button.style.removeProperty("--sync-progress");
   };
 
   clearTimeout(syncProgressReset);
-  reset();
+  reset(true);
   button.dataset.syncProgress = "indeterminate";
   button.setAttribute("aria-busy", "true");
+  const started = performance.now();
 
   return {
     update(message) {
@@ -376,14 +384,17 @@ function beginSyncProgress() {
       const complete = () => {
         button.removeAttribute("aria-busy");
         button.dataset.syncProgress = "complete";
-        syncProgressReset = setTimeout(reset, 300);
+        syncProgressReset = setTimeout(reset, 320);
       };
       button.dataset.syncProgress = "finishing";
       button.style.setProperty("--sync-progress", "100%");
       if (window.gitdeskMotion.reduced) complete();
       else {
         const duration = parseFloat(getComputedStyle(button).getPropertyValue("--sync-fill-duration"));
-        syncProgressReset = setTimeout(complete, duration);
+        const elapsed = performance.now() - started;
+        const minimumVisible = 650;
+        const remaining = Math.max(duration, minimumVisible - elapsed);
+        syncProgressReset = setTimeout(complete, remaining);
       }
     },
   };
