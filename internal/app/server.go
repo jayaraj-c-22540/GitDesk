@@ -1394,17 +1394,28 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		if message == "" {
 			return "", errors.New("message is required")
 		}
-		state, err := g.State()
+		state, err := g.WorkingTreeState()
 		if err != nil {
 			return "", err
 		}
-		if q.Ref != "" && q.Ref != state.Head {
-			return "", errors.New("the selected commit is no longer the latest commit; reopen History and select it again")
+		if q.Options["repository"] != "" && (q.Options["repository"] != g.Dir ||
+			q.Options["branch"] != state.Branch || q.Options["head"] != state.Head) {
+			return "", errors.New("the branch or repository changed; reopen History and select the commit again")
 		}
-		if !state.CanUndoCommit || state.Operation != "" {
-			return "", errors.New("only the latest unpublished commit can be edited, and no Git operation can be in progress")
+		if state.Operation != "" {
+			return "", errors.New("finish the current Git operation before editing a commit message")
 		}
-		return g.Run("commit", "--amend", "--only", "-m", message)
+		if q.Ref == "" {
+			return g.Run("commit", "--amend", "--only", "-m", message)
+		}
+		selected, err := g.ResolveCommit(q.Ref)
+		if err != nil {
+			return "", err
+		}
+		if selected == state.Head {
+			return g.Run("commit", "--amend", "--only", "-m", message)
+		}
+		return g.RewordCommit(state.Head, state.Branch, selected, message)
 	case "revert-commit":
 		if e := refOK(); e != nil {
 			return "", e

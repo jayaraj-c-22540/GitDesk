@@ -2995,7 +2995,7 @@ function commitContextMenu(commit, x, y) {
   const repo = state.app.repository;
   const item = (action, label) =>
     `<button class="popover-item" data-commit-action="${action}" data-ref="${html(commit.oid)}">${html(label)}</button>`;
-  const editMessage = commit.oid === repo.head && repo.canUndoCommit && !repo.operation
+  const editMessage = !repo.operation
     ? item("edit-message", "Edit message…") : "";
   openPopoverAt(x, y,
     `${editMessage}${item("revert", "Revert changes in commit")}<div class="popover-divider"></div>${item("create-branch", "Create branch from commit…")}${item("create-tag", "Create tag…")}${item("cherry-pick", "Cherry-pick commit…")}<div class="popover-divider"></div>${item("copy-sha", "Copy SHA")}`,
@@ -3490,9 +3490,13 @@ const dialogs = {
     });
   },
   editCommitMessage(commit) {
+    const { path: repository, branch, head } = state.app.repository;
+    const rewrite = commit.oid === head
+      ? "Editing this message replaces the latest commit with a new one."
+      : "Editing this message rewrites the selected commit and its descendants. GitDesk keeps a local recovery branch.";
     showModal({
       title: "Edit commit message",
-      body: `<p class="notice">This replaces the latest commit with a new one. Staged and working-tree changes are not included.</p>
+      body: `<p class="notice warning">${rewrite} If any affected commits were pushed, updating the remote requires a separate force push with lease. Nothing is pushed automatically.</p>
         <form class="form-grid">
           <div class="field"><label for="editCommitTitle">Title</label>
             <input id="editCommitTitle" name="title" value="${html(commit.subject)}" maxlength="200" required></div>
@@ -3510,7 +3514,7 @@ const dialogs = {
         }
         const body = description.trim();
         const message = body ? `${summary}\n\n${body}` : summary;
-        return perform("amend-message", { ref: commit.oid, message }, "Commit message updated");
+        return perform("amend-message", { ref: commit.oid, message, options: { repository, branch, head } }, "Commit message updated");
       },
     });
   },

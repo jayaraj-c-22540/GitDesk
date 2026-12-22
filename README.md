@@ -201,7 +201,7 @@ When switching away from a branch with uncommitted work, GitDesk asks whether to
 - Switch between true unified and paired side-by-side diff rendering
 - Open a dedicated branch-review window with file-tree navigation, viewed progress, commit lists, and file-scoped unified or side-by-side diffs
 - Undo the latest unpushed commit, revert, cherry-pick, or reset in soft, mixed, keep, or hard mode
-- Edit the latest unpublished commit's title and description in History without including staged changes
+- Edit a commit's title and description in History, including pushed commits, without including staged changes. Editing an older commit also rewrites its descendants on the current branch and keeps a local recovery branch. Nothing is pushed automatically.
 - Cherry-pick from History by selecting a destination branch. GitDesk switches
   to that branch and applies the commit there, leaving the source branch unchanged.
 - Filter working-tree files by name and by staged, working, untracked, or conflict state

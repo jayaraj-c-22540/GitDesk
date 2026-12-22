@@ -1250,6 +1250,12 @@ async function verifyEditCommitMessage() {
   git(root, "init", "--bare", remote);
   git(repo, "remote", "add", "origin", remote);
   git(repo, "push", "-u", "origin", "main");
+  git(repo, "switch", "-c", "side");
+  write(repo, "side.txt", "side contents\n");
+  git(repo, "add", "side.txt");
+  git(repo, "commit", "-m", "Side commit");
+  const side = git(repo, "rev-parse", "HEAD");
+  git(repo, "switch", "main");
   write(repo, "committed.txt", "original contents\n");
   git(repo, "add", "committed.txt");
   git(repo, "commit", "-m", "Original <title>", "-m", "First line\nSecond & final line");
@@ -1267,10 +1273,6 @@ async function verifyEditCommitMessage() {
     await page.locator(".history-item").filter({ hasText: subject }).click({ button: "right" });
     await menu.getByRole("button", { name: "Copy SHA" }).waitFor();
   };
-  await openMenu("Initial commit");
-  assert.equal(await edit.count(), 0, "an older commit offered message editing");
-  await page.keyboard.press("Escape");
-
   await openMenu("Original <title>");
   await edit.click();
   assert.equal(await page.getByLabel("Title", { exact: true }).inputValue(), "Original <title>");
@@ -1282,15 +1284,46 @@ async function verifyEditCommitMessage() {
   assert.equal(git(repo, "rev-parse", "HEAD^{tree}"), oldTree);
   assert.equal(git(repo, "status", "--porcelain"), changes);
   await action("amend-message", { ref: oldHead, message: "Stale edit" }, false);
+  await action("amend-message", {
+    ref: head, message: "Stale dialog", options: { repository: repo, branch: "main", head: oldHead },
+  }, false);
   assert.equal(git(repo, "rev-parse", "HEAD"), head);
 
   git(repo, "push");
   await refresh();
   await openMenu("Updated title");
-  assert.equal(await edit.count(), 0, "a published commit offered message editing");
-  await page.keyboard.press("Escape");
-  await action("amend-message", { ref: head, message: "Published edit" }, false);
-  assert.equal(git(repo, "rev-parse", "HEAD"), head);
+  await edit.click();
+  await submit({ title: "Published edit", description: "" });
+  assert.equal(git(repo, "log", "-1", "--format=%B"), "Published edit");
+  assert.equal(git(remote, "rev-parse", "main"), head, "editing pushed to the remote automatically");
+  assert.equal(git(repo, "rev-parse", "HEAD^{tree}"), oldTree);
+  assert.equal(git(repo, "status", "--porcelain"), changes);
+
+  git(repo, "stash", "push");
+  git(repo, "merge", "--no-ff", "side", "-m", "Merge side");
+  git(repo, "stash", "pop", "--index");
+  const merge = git(repo, "rev-parse", "HEAD");
+  const mergeTree = git(repo, "rev-parse", "HEAD^{tree}");
+  const mergeParents = git(repo, "rev-parse", "HEAD^1", "HEAD^2").split("\n");
+  await refresh();
+  await openMenu("Initial commit");
+  await edit.click();
+  await submit({ title: "Edited root", description: "New root description" });
+  assert.notEqual(git(repo, "rev-parse", "HEAD"), merge);
+  assert.equal(git(repo, "log", "-1", "--format=%s"), "Merge side");
+  assert.equal(git(repo, "rev-parse", "HEAD^{tree}"), mergeTree);
+  assert.equal(git(repo, "log", "-1", "--format=%s", "HEAD^1"), "Published edit");
+  assert.equal(git(repo, "log", "-1", "--format=%s", "HEAD^2"), "Side commit");
+  const [mainParent, sideParent] = git(repo, "rev-parse", "HEAD^1", "HEAD^2").split("\n");
+  assert.notEqual(mainParent, mergeParents[0]);
+  assert.notEqual(sideParent, mergeParents[1]);
+  const [rootOnMain, rootOnSide] = git(repo, "rev-parse", "HEAD^1^", "HEAD^2^").split("\n");
+  assert.equal(rootOnMain, rootOnSide);
+  assert.equal(git(repo, "log", "-1", "--format=%B", "HEAD^1^"), "Edited root\n\nNew root description");
+  assert.equal(git(repo, "branch", "--list", "--format=%(objectname)", "gitdesk-backup-*"), merge);
+  assert.equal(git(repo, "rev-parse", "side"), side);
+  assert.equal(git(repo, "status", "--porcelain"), changes);
+  assert.equal(git(remote, "rev-parse", "main"), head);
 }
 
 async function verifyCherryPickDestination() {
@@ -2109,7 +2142,7 @@ async function main() {
     return;
   }
   if (process.argv.includes("--edit-message-only")) {
-    await check("Edit the latest unpublished commit message without touching staged changes", verifyEditCommitMessage);
+    await check("Edit pushed and older commit messages without touching staged changes", verifyEditCommitMessage);
     return;
   }
   if (process.argv.includes("--diff-search-only")) {
@@ -2237,7 +2270,7 @@ async function main() {
   await check("Changes file right-click opens the file actions menu", verifyChangesContextMenu);
   await check("Clean Changes sidebar hides file controls but keeps saved stashes", verifyCleanChangesSidebar);
   await check("Cherry-pick from History to a selected destination branch", verifyCherryPickDestination);
-  await check("Edit the latest unpublished commit message without touching staged changes", verifyEditCommitMessage);
+  await check("Edit pushed and older commit messages without touching staged changes", verifyEditCommitMessage);
   await check("Repository and branch selectors open on hover without taking keyboard focus", verifySelectorHover);
   await open(repo);
   await check("File search, scopes, stage/unstage, mixed state and bulk controls", async () => {

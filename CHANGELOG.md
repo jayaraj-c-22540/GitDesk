@@ -43,8 +43,9 @@
   **Amend** toggle in place of the Options menu.
 - Remove **Amend commit…**, **Undo commit**, **Checkout commit**, and
   **Reorder commits…** from the History right-click menu.
-- Edit the title and description of the latest unpublished commit from
-  History without including staged changes.
+- Edit commit titles and descriptions from History, including pushed commits.
+  Editing an older commit rewrites its descendants on the current branch and
+  creates a local recovery branch without changing the files or index.
 - Cherry-pick from History by choosing a local destination branch instead of
   reapplying a commit to the branch that already contains it.
 
