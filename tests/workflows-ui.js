@@ -1072,8 +1072,8 @@ async function verifyInterfaceMotion() {
     await page.locator('[data-command="repository-picker"]').click();
     assert.equal(await hasEntrance('#popover [data-command="manage-repositories"]', "#repositoryManager"), !reduced);
     assert.equal(await hasEntrance("#repositoryManagerBack", "#mainView"), !reduced);
-    assert.equal(await hasEntrance("#viewBranchStashButton", "#branchStashPanel"), !reduced);
-    assert.equal(await hasEntrance("#backFromBranchStashes", ".sidebar"), !reduced);
+    assert.equal(await hasEntrance("#viewBranchStashButton", "#branchStashList"), !reduced);
+    assert.equal(await hasEntrance("#backFromBranchStashes", "#changesPanel"), !reduced);
     assert.equal(await hasEntrance("#cycleFileScope", "#fileList"), !reduced);
   }
   await page.emulateMedia({ reducedMotion: "no-preference" });

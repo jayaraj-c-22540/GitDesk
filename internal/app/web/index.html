@@ -203,6 +203,11 @@
 
         <section class="main-view hidden" id="mainView">
           <aside class="sidebar">
+            <div class="branch-stash-banner hidden" id="branchStashBanner">
+              <strong id="branchStashTitle"></strong>
+              <button type="button" class="secondary-button" id="viewBranchStashButton"
+                aria-label="View stashes for this branch" aria-controls="branchStashPanel">View</button>
+            </div>
             <div class="tabs" role="tablist">
               <button class="tab active" role="tab" data-tab="changes" data-changes-menu aria-selected="true" aria-controls="changesPanel">
                 <span>Changes</span><b id="changeCount">0</b>
@@ -219,11 +224,6 @@
                   <button data-command="operation-continue">Continue</button
                   ><button data-command="operation-abort">Abort</button>
                 </div>
-              </div>
-              <div class="branch-stash-banner hidden" id="branchStashBanner">
-                <strong id="branchStashTitle"></strong>
-                <button type="button" class="secondary-button" id="viewBranchStashButton"
-                  aria-label="View stashes for this branch" aria-controls="branchStashPanel">View</button>
               </div>
               <div class="changes-overview hidden" id="changesOverview">
                 <button type="button" class="overview-chip conflict" id="overviewConflictChip" aria-pressed="false" aria-controls="fileList"><b id="overviewConflicts">0</b><span>Conflicts</span></button>
@@ -316,12 +316,12 @@
               </button>
             </div>
             <section class="branch-stash-panel hidden" id="branchStashPanel" aria-labelledby="branchStashHeading">
-              <header>
+              <header class="branch-stash-banner">
+                <h2 id="branchStashHeading">Saved changes</h2>
                 <button type="button" class="secondary-button button-with-icon" id="backFromBranchStashes">
                   <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-left"></use></svg>
                   Back to changes
                 </button>
-                <h2 id="branchStashHeading">Saved changes</h2>
               </header>
               <div class="branch-stash-list" id="branchStashList"></div>
             </section>

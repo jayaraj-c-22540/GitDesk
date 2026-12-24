@@ -544,7 +544,7 @@ select:focus-visible {
 .sidebar {
   min-height: 0;
   display: grid;
-  grid-template-rows: 39px minmax(0, 1fr);
+  grid-template-rows: auto 39px minmax(0, 1fr);
   background: var(--panel);
   border-right: 1px solid #12151a;
 }
@@ -2219,7 +2219,7 @@ body { font-size: 15px; }
 .primary-button, .secondary-button, .commit-button, .danger-button { min-height: 37px; padding: 8px 15px; }
 .commit-button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .main-view { grid-template-columns: 400px minmax(0, 1fr); }
-.sidebar { grid-template-rows: 46px minmax(0, 1fr); }
+.sidebar { grid-template-rows: auto 46px minmax(0, 1fr); }
 .tab { font-size: 14px; }
 .tab b { min-width: 21px; height: 20px; font-size: 11px; }
 .file-toolbar { min-height: 40px; padding: 0 12px; }
@@ -2678,7 +2678,7 @@ select {
 }
 
 .sidebar {
-  grid-template-rows: 48px minmax(0, 1fr);
+  grid-template-rows: auto 48px minmax(0, 1fr);
   background: var(--panel);
   border-right: 1px solid var(--line);
 }

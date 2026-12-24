@@ -34,9 +34,9 @@
     };
   }
 
-  function enter(node) {
+  function enter(node, { opacity = 0.6, duration, timing } = {}) {
     if (!node || node.classList.contains("hidden") || !node.getClientRects().length) return;
-    run(node, [{ opacity: 0.6 }, { opacity: 1 }]);
+    run(node, [{ opacity }, { opacity: 1 }], undefined, duration, timing);
   }
 
   function beginContentChange(node) {

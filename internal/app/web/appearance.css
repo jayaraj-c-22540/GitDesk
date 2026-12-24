@@ -1255,12 +1255,28 @@ body[data-theme] .repository-bar .toolbar-icon:hover:not(:disabled) {
   }
 }
 
+.sidebar > .branch-stash-banner {
+  grid-row: 1;
+}
+
+.sidebar > .tabs {
+  grid-row: 2;
+}
+
+.sidebar > .tab-panel {
+  grid-row: 3;
+}
+
 .sidebar.show-branch-stashes {
   grid-template-rows: minmax(0, 1fr);
 }
 
 .show-branch-stashes > .tabs,
 .show-branch-stashes > .tab-panel {
+  display: none;
+}
+
+.show-branch-stashes > .branch-stash-banner {
   display: none;
 }
 
@@ -1271,12 +1287,13 @@ body[data-theme] .repository-bar .toolbar-icon:hover:not(:disabled) {
 }
 
 .branch-stash-panel > header {
-  padding: 12px 14px 0;
+  margin-bottom: 6px;
 }
 
 .branch-stash-panel h2 {
-  margin: 12px 0;
-  font-size: 14px;
+  margin: 0;
+  font: inherit;
+  font-weight: 700;
 }
 
 .branch-stash-list {

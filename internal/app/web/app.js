@@ -1071,21 +1071,20 @@ function renderBranchStashBanner(repo) {
   if (state.branchStashListOpen) renderBranchStashList(repo, stashes);
 }
 
-function setBranchStashListVisible(visible) {
+const stashNavigationMotion = { opacity: 0.78, duration: 320, timing: "ease-in-out" };
+
+function setBranchStashListVisible(visible, keepContent = false) {
   state.branchStashListOpen = visible;
   $("#branchStashPanel").classList.toggle("hidden", !visible);
   $(".sidebar").classList.toggle("show-branch-stashes", visible);
   state.selectedBranchStash = null;
   state.selectedBranchStashFile = null;
   delete $("#branchStashList").dataset.stashes;
-  clearWorkingTreeContent();
+  if (!keepContent) clearWorkingTreeContent();
   if (visible) {
     renderBranchStashBanner(state.app.repository);
-    $("#backFromBranchStashes").focus();
-    restartMotion($("#branchStashPanel"));
-    restartMotion($("#emptyContent"));
-  } else {
-    restartMotion($(".sidebar"));
+    $("#backFromBranchStashes").focus({ preventScroll: true });
+    window.gitdeskMotion.enter($("#branchStashList"), stashNavigationMotion);
   }
 }
 
@@ -4428,12 +4427,18 @@ document.addEventListener("click", async (event) => {
   if (branch) {
     closePopover();
     const target = branch.dataset.switchBranch;
-    if (state.app?.repository?.hasChanges) showBranchSwitchChoice(target);
-    else await perform("branch-switch", { ref: target }, "Branch switched");
+    const repo = state.app?.repository;
+    const allChangesPinned = repo?.files?.length > 0 && repo.files.every(pinnedFilePath);
+    if (repo?.hasChanges && !allChangesPinned) showBranchSwitchChoice(target);
+    else await perform("branch-switch", { ref: target, mode: allChangesPinned ? "bring" : "" }, "Branch switched");
     return;
   }
   if (event.target.closest("#viewBranchStashButton")) {
-    setBranchStashListVisible(true);
+    const repo = state.app?.repository;
+    const firstStash = repo && repo.branch !== "(detached)" &&
+      repo.stashes?.find((stash) => stash.branch === repo.branch);
+    setBranchStashListVisible(true, !!firstStash);
+    if (firstStash) await showBranchStashPreview(firstStash.ref);
     return;
   }
   if (event.target.closest("#backFromBranchStashes")) {
@@ -4678,7 +4683,8 @@ document.addEventListener("input", (event) => {
 
 $$("[data-tab]").forEach((tab) =>
   tab.addEventListener("click", () => {
-    if (state.branchStashListOpen) setBranchStashListVisible(false);
+    const returningFromStashes = state.branchStashListOpen;
+    if (returningFromStashes) setBranchStashListVisible(false, true);
     cancelContentRequest();
     state.tab = tab.dataset.tab;
     $$("[data-tab]").forEach((item) => {
@@ -4688,6 +4694,10 @@ $$("[data-tab]").forEach((tab) =>
     });
     window.gitdeskMotion.setVisible($("#changesPanel"), state.tab === "changes");
     window.gitdeskMotion.setVisible($("#historyPanel"), state.tab === "history");
+    if (returningFromStashes) {
+      const panel = state.tab === "changes" ? $("#changesPanel") : $("#historyPanel");
+      window.gitdeskMotion.enter(panel, stashNavigationMotion);
+    }
     if (state.tab === "history") {
       $("#stageModeButton").classList.add("hidden");
       $("#conflictToolbar").classList.add("hidden");
