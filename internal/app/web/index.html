@@ -354,20 +354,13 @@
                 >
                   <span>Working tree</span>
                 </button>
-                <label class="diff-context-control">
+                <div class="diff-context-control">
                   <span>Context</span>
-                  <select id="diffContextLines" class="diff-context-select" title="Unchanged lines before and after each edit" aria-label="Diff context lines">
-                      <option value="0">0 lines</option>
-                      <option value="1">1 line</option>
-                      <option value="3" selected>3 lines</option>
-                      <option value="5">5 lines</option>
-                      <option value="10">10 lines</option>
-                      <option value="20">20 lines</option>
-                      <option value="50">50 lines</option>
-                      <option value="100">100 lines</option>
-                      <option value="999999">Full file</option>
-                  </select>
-                </label>
+                  <button type="button" id="diffContextLines" class="diff-context-select"
+                    aria-label="Diff context lines, 3 lines" aria-expanded="false" aria-controls="popover">
+                    <span id="diffContextValue">3 lines</span><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-down"></use></svg>
+                  </button>
+                </div>
                 <button
                   class="tiny-button wrap-toggle"
                   id="wrapDiffButton"
@@ -455,6 +448,7 @@
 
     <div class="popover hidden" id="popover"></div>
     <div class="modal-layer hidden" id="modalLayer" role="presentation">
+      <div class="modal-backdrop" aria-hidden="true"></div>
       <div
         class="modal"
         role="dialog"

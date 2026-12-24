@@ -999,8 +999,10 @@ async function verifyInterfaceMotion() {
     const motion = await page.evaluate(() => {
       const layer = document.querySelector("#modalLayer");
       const panel = layer.querySelector(".modal");
+      const backdrop = layer.querySelector(".modal-backdrop");
       const sampleFade = (element) => {
-        const animation = element.getAnimations().find((item) => item instanceof CSSAnimation);
+        const animation = element.getAnimations().find((item) =>
+          item.effect.getKeyframes().some((frame) => frame.opacity !== undefined));
         if (!animation) return false;
         const { duration } = animation.effect.getTiming();
         const opacityAt = (fraction) => {
@@ -1014,22 +1016,32 @@ async function verifyInterfaceMotion() {
         return middle > Math.min(start, end) && middle < Math.max(start, end);
       };
       document.querySelector('.repository-actions [data-command="settings"]').click();
-      const entrance = [sampleFade(layer), sampleFade(panel)];
+      const entrance = [sampleFade(backdrop), sampleFade(panel)];
+      for (const animation of backdrop.getAnimations()) {
+        animation.currentTime = animation.effect.getTiming().duration;
+      }
       layer.querySelector('footer [data-command="close-modal"]').click();
-      const exit = [sampleFade(layer), sampleFade(panel)];
-      return { entrance, exit, hiddenImmediately: layer.classList.contains("hidden") };
+      const exit = [sampleFade(backdrop), sampleFade(panel)];
+      return { entrance, exit, hiddenImmediately: layer.classList.contains("hidden"), layerOpacity: getComputedStyle(layer).opacity };
     });
     assert.deepEqual(motion, {
       entrance: [!reduced, !reduced],
       exit: [!reduced, !reduced],
       hiddenImmediately: reduced,
+      layerOpacity: "1",
     }, "Settings should animate both panel and backdrop only when motion is enabled");
     await page.locator("#modalLayer").waitFor({ state: "hidden" });
   }
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await command("settings");
-  await page.keyboard.press("Escape");
-  await command("settings");
+  const overlappingDialogs = await page.evaluate(() => {
+    const settings = document.querySelector('.repository-actions [data-command="settings"]');
+    settings.click();
+    document.querySelector('#modalFooter [data-command="close-modal"]').click();
+    settings.click();
+    return document.querySelectorAll(".overlay-outgoing.modal-layer").length;
+  });
+  assert.equal(overlappingDialogs, 1,
+    "the old dialog should keep closing while its replacement opens");
   await page.waitForTimeout(200);
   assert(await page.locator('#modalBody [name="theme"]').isVisible(), "old exit hid a newly opened modal");
   await page.keyboard.press("Escape");
@@ -1106,6 +1118,15 @@ async function verifySelectorHover() {
   const repo = fixture("branch hover");
   git(repo, "branch", "feature");
   await open(repo);
+  await page.locator('[data-menu="file"]').hover();
+  await page.locator('#popover [data-command="open-repository"]').waitFor();
+  await page.locator('[data-menu="view"]').hover();
+  const changesMenuItem = page.locator('#popover [data-command="show-changes"]');
+  await changesMenuItem.hover();
+  await page.waitForTimeout(300);
+  assert(await changesMenuItem.isVisible(), "top menu closed while the pointer was inside it");
+  await page.locator("#appVersion").hover();
+  await page.locator("#popover").waitFor({ state: "hidden" });
   const selector = page.locator(".branch-selector");
   const branches = page.locator("#popover");
   const filter = branches.locator("#branchFilter");
@@ -1114,7 +1135,11 @@ async function verifySelectorHover() {
   const recent = branches.locator(`[data-open-path=${JSON.stringify(repo)}]`);
   await repository.focus();
   await repository.hover();
+  await page.waitForTimeout(350);
+  assert(!(await recent.isVisible()), "repository list opened during a brief hover");
+  assert(await repository.evaluate((node) => node.classList.contains("selector-hover-pending")));
   await recent.waitFor();
+  assert(!(await repository.evaluate((node) => node.classList.contains("selector-hover-pending"))));
   assert(await repository.evaluate((node) => node === document.activeElement), "repository hover stole keyboard focus");
   await recent.hover();
   await page.waitForTimeout(300);
@@ -1189,6 +1214,13 @@ async function verifyCleanChangesSidebar() {
   assert(await toolbar.isVisible(), "bulk toolbar disappeared on an empty filter result");
   await commitForm.locator("#commitSummary").fill("Draft summary");
   await commitForm.locator("#commitDescription").fill("Draft description");
+  await page.waitForFunction(() => {
+    const box = document.querySelector("#commitForm").getBoundingClientRect();
+    return Math.abs(box.left + box.width / 2 - innerWidth / 2) < 1 &&
+      Math.abs(box.top + box.height / 2 - innerHeight / 2) < 1;
+  });
+  await page.keyboard.press("Escape");
+  assert.equal(await commitForm.evaluate((form) => form.classList.contains("commit-editor-expanded")), false);
   await page.locator("#clearFileFilter").click();
   await row(name).waitFor();
 
@@ -1277,7 +1309,7 @@ async function verifyEditCommitMessage() {
   };
   await openMenu("Original <title>");
   await edit.click();
-  assert.equal(await page.getByLabel("Title", { exact: true }).inputValue(), "Original <title>");
+  assert.equal(await page.getByLabel("Summary", { exact: true }).inputValue(), "Original <title>");
   assert.equal(await page.getByLabel("Description (optional)").inputValue(), "First line\nSecond & final line");
   await submit({ title: "Updated title", description: "Updated description\nAnother line" });
   const head = git(repo, "rev-parse", "HEAD");
@@ -1406,7 +1438,8 @@ async function verifyDiffSearch() {
   await open(repo);
   await page.locator("#unifiedMode").click();
   await file(first);
-  await page.locator("#diffContextLines").selectOption("999999");
+  await page.locator("#diffContextLines").click();
+  await page.locator('#popover [data-context-lines="999999"]').click();
   await ready();
   await page.keyboard.press("Control+f");
   const input = page.getByRole("searchbox", { name: "Find text in diff" });
@@ -1490,17 +1523,25 @@ async function verifyDiffContext() {
   await file(name);
 
   const context = page.locator("#diffContextLines");
+  const selectContext = async (value) => {
+    await context.hover();
+    await page.locator(`#popover [data-context-lines="${value}"]`).click();
+  };
   const working = page.locator("#diffView");
   const history = page.locator("#commitDiffView");
   assert.equal(await working.locator(".diff-line.context").count(), 12);
-  await context.selectOption("0");
+  await context.hover();
+  await page.locator('#popover [data-context-lines="3"]').waitFor();
+  await context.click();
+  assert.equal(await context.getAttribute("aria-expanded"), "true");
+  await selectContext("0");
   await ready();
   assert.equal(await working.locator(".diff-line.context").count(), 0);
   await working.locator("[data-diff-hunk]").first().click();
   await ready();
   assert.match(git(repo, "diff", "--cached", "--", name), /first edit/);
   assert.doesNotMatch(git(repo, "diff", "--cached", "--", name), /second edit/);
-  await context.selectOption("999999");
+  await selectContext("999999");
   await ready();
   const contextRows = working.locator(".diff-line.context");
   assert.match(await contextRows.first().innerText(), /unchanged row 1$/);
@@ -1512,7 +1553,7 @@ async function verifyDiffContext() {
   await page.locator('[data-view-manual-stash]').filter({ hasText: "View & restore" }).first().click();
   await page.locator("#stashDiffView .diff-line.context").last().waitFor();
   assert.match(await page.locator("#stashDiffView .diff-line.context").last().innerText(), /unchanged row 32$/);
-  await context.selectOption("0");
+  await selectContext("0");
   await ready();
   assert.equal(await page.locator("#stashDiffView .diff-line.context").count(), 0);
   git(repo, "stash", "pop", "--index");
@@ -1526,20 +1567,22 @@ async function verifyDiffContext() {
   await edit.click();
   await history.locator(".diff-line.add").first().waitFor();
   assert.equal(await history.locator(".diff-line.context").count(), 0);
-  await context.selectOption("999999");
+  await selectContext("999999");
   await ready();
   assert.match(await history.locator(".diff-line.context").last().innerText(), /unchanged row 32$/);
 
   await page.locator(".history-item").filter({ hasText: "End of context range" }).click({ modifiers: ["Shift"] });
   await page.locator(".range-inspector [data-range-file].selected").waitFor();
   assert.match(await history.locator(".diff-line.context").last().innerText(), /unchanged row 32$/);
-  await context.selectOption("0");
+  await selectContext("0");
   await ready();
   assert.equal(await history.locator(".diff-line.context").count(), 0);
 
   const review = await page.context().newPage();
   try {
     await review.goto(new URL("/compare?base=main&head=context", url).href);
+    await review.locator("#reviewDiff .diff-line.add, #reviewDiff .split-code.add").first().waitFor();
+    await review.locator('[data-review-layout="split"]').click();
     await review.locator('#reviewDiff .split-code.add').first().waitFor();
     await review.locator("#contextLines").selectOption("0");
     await review.waitForFunction(() => document.querySelector("#reviewStatus").textContent.startsWith("Reviewing"));
@@ -1638,9 +1681,30 @@ async function verifyContentHandoffs() {
     newText: "working second",
     start: () => row(second).locator(".file-path").click(),
   });
+  const nextLayout = await page.locator("#diffView").getAttribute("data-layout") === "split" ? "unified" : "split";
+  await page.locator(`[data-diff-layout="${nextLayout}"]`).click();
+  await page.waitForFunction((layout) => {
+    const view = document.querySelector("#diffView");
+    return view.dataset.layout === layout && view.firstElementChild.getAnimations().some((animation) =>
+      animation.effect.getKeyframes().some((frame) => frame.transform));
+  }, nextLayout);
   await page.locator('[data-tab="history"]').click();
   await page.waitForFunction(() => document.querySelector("#commitDiffView")?.textContent.includes("committed first"));
   await ready();
+  const commitCard = page.locator(".history-commit-summary");
+  const originalCard = await commitCard.elementHandle();
+  await commitCard.locator(".commit-summary-author strong").click();
+  const expandedCard = page.getByRole("dialog", { name: "Commit details" });
+  await expandedCard.getByRole("button", { name: "Copy SHA" }).waitFor();
+  assert(await expandedCard.evaluate((node, original) => node === original, originalCard));
+  await page.keyboard.press("Escape");
+  await expandedCard.waitFor({ state: "hidden" });
+  await page.locator(".commit-file-pane .history-commit-summary").waitFor();
+  await commitCard.locator(".commit-summary-author strong").click();
+  await expandedCard.getByRole("button", { name: "Edit commit message" }).click();
+  assert.equal(await page.locator("#editCommitTitle").inputValue(), "Two file handoff");
+  await page.keyboard.press("Escape");
+  await page.locator("#modalLayer").waitFor({ state: "hidden" });
   await checkSwap({
     pattern: "**/api/diff?*",
     selector: "#commitDiffView",

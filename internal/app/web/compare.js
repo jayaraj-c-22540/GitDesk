@@ -569,7 +569,7 @@ function diffCacheKey(file) {
   ].join("\u0000");
 }
 
-async function loadSelectedDiff({ force = false } = {}) {
+async function loadSelectedDiff({ force = false, switchingLayout = false } = {}) {
   const file = selectedFile();
   if (!file || !state.comparison) return;
   const request = ++state.diffRequest;
@@ -577,7 +577,7 @@ async function loadSelectedDiff({ force = false } = {}) {
   const target = $("#reviewDiff");
   const motion = window.gitdeskMotion;
   const previousPath = target.dataset.path;
-  motion.beginContentChange(target);
+  if (!switchingLayout) motion.beginContentChange(target);
   setStatus(`Loading ${file.path}…`, "busy");
   try {
     let result = force ? undefined : state.diffCache.get(key);
@@ -624,7 +624,8 @@ async function loadSelectedDiff({ force = false } = {}) {
         target.scrollTop = 0;
         target.scrollLeft = 0;
       }
-      motion.finishContentChange(target, true);
+      motion.finishContentChange(target, !switchingLayout);
+      if (switchingLayout && previousPath === file.path) motion.enterDiffLayout(target, state.layout);
     }
   }
 }
@@ -839,12 +840,16 @@ function installEvents() {
     $("#wrapReview").setAttribute("aria-pressed", String(state.wrap));
     $("#reviewDiff").classList.toggle("wrap-lines", state.wrap);
   });
+  const switchLayout = (layout) => {
+    if (state.layout === layout) return;
+    state.layout = layout;
+    $$("[data-review-layout]").forEach((button) => {
+      button.classList.toggle("active", button.dataset.reviewLayout === layout);
+    });
+    loadSelectedDiff({ switchingLayout: true });
+  };
   $$("[data-review-layout]").forEach((button) =>
-    button.addEventListener("click", () => {
-      state.layout = button.dataset.reviewLayout;
-      $$("[data-review-layout]").forEach((candidate) => candidate.classList.toggle("active", candidate === button));
-      loadSelectedDiff();
-    }),
+    button.addEventListener("click", () => switchLayout(button.dataset.reviewLayout)),
   );
   document.addEventListener("keydown", (event) => {
     const tag = document.activeElement?.tagName?.toLowerCase();
@@ -859,13 +864,9 @@ function installEvents() {
       event.preventDefault();
       setViewed(state.selectedPath, !state.viewed.has(state.selectedPath));
     } else if (event.key === "1") {
-      state.layout = "unified";
-      $$("[data-review-layout]").forEach((button) => button.classList.toggle("active", button.dataset.reviewLayout === "unified"));
-      loadSelectedDiff();
+      switchLayout("unified");
     } else if (event.key === "2") {
-      state.layout = "split";
-      $$("[data-review-layout]").forEach((button) => button.classList.toggle("active", button.dataset.reviewLayout === "split"));
-      loadSelectedDiff();
+      switchLayout("split");
     } else if (event.key === "Escape") {
       window.close();
     }

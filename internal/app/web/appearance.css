@@ -333,6 +333,30 @@ button:not(:disabled):active,
 }
 
 .repository-selector { flex: 0 1 300px; }
+
+.repository-selector.selector-hover-pending { position: relative; }
+
+.repository-selector.selector-hover-pending::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px 3px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  transform-origin: left;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .repository-selector.selector-hover-pending::after {
+    animation: repository-hover-progress 1s linear both;
+  }
+}
+
+@keyframes repository-hover-progress {
+  from { transform: scaleX(0.08); }
+  to { transform: scaleX(1); }
+}
 .branch-selector { flex: 0 1 250px; }
 .worktree-selector { flex: 0 1 190px; }
 .repository-bar .selector.sync-button {
@@ -735,6 +759,105 @@ body .commit-detail .commit-file.selected {
 .commit-box textarea { min-height: 60px; }
 .commit-button { min-height: 38px; border-radius: 8px; font-size: 13px; }
 
+.commit-box.commit-editor-moving {
+  position: relative;
+  z-index: 20;
+}
+
+.commit-box.commit-editor-expanded {
+  position: fixed;
+  z-index: 20;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  transform-origin: top left;
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 44px #0006;
+}
+
+.commit-editor-expanded .commit-heading,
+.commit-editor-expanded input,
+.commit-editor-expanded textarea {
+  font-size: 15px;
+}
+
+.commit-editor-expanded textarea { min-height: min(176px, 30vh); }
+.commit-box { transform-origin: top left; }
+
+.commit-message-trigger {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.history-commit-summary {
+  max-height: none;
+  overflow: visible;
+}
+
+.history-commit-summary:not(.commit-message-reader) { cursor: pointer; }
+
+.history-commit-summary .commit-body {
+  max-height: min(120px, 20vh);
+}
+
+.commit-message-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+
+.commit-box.commit-message-reader {
+  width: min(920px, calc(100vw - 48px));
+  max-height: min(75vh, calc(100vh - 48px));
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+
+.commit-message-reader .commit-summary-kicker {
+  padding-right: 72px;
+}
+
+.commit-message-reader .commit-summary-title { font-size: 18px; }
+
+.commit-message-reader .commit-summary-author small,
+.commit-message-reader .history-ref {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.commit-message-reader .commit-refs,
+.commit-message-reader .commit-action-row {
+  flex-wrap: wrap;
+}
+
+.commit-message-reader .commit-body {
+  max-height: none;
+  overflow: visible;
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.commit-message-controls {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+}
+
 .history-day {
   padding: 8px 16px;
   color: var(--subtle);
@@ -790,6 +913,7 @@ body .commit-detail .commit-file.selected {
 
 .view-switch,
 .layout-switch {
+  position: relative;
   padding: 3px;
   gap: 2px;
   background: var(--panel-2);
@@ -798,8 +922,34 @@ body .commit-detail .commit-file.selected {
   box-shadow: none;
 }
 
+.view-switch::before,
+.layout-switch::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 8px) / 2);
+  border-radius: 5px;
+  background: var(--panel-3, var(--panel-raised));
+  pointer-events: none;
+}
+
+.view-switch:has([data-diff-layout="split"].active)::before,
+.layout-switch:has([data-review-layout="split"].active)::before {
+  transform: translateX(calc(100% + 2px));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .view-switch::before,
+  .layout-switch::before {
+    transition: transform 300ms cubic-bezier(.22, 1, .36, 1);
+  }
+}
+
 .view-switch button,
 .layout-switch button {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 56px;
   min-height: 26px;
   padding-inline: 9px;
   border: 0;
@@ -813,9 +963,11 @@ body .commit-detail .commit-file.selected {
 }
 
 .view-switch button.active,
-.layout-switch button.active {
+.layout-switch button.active,
+.view-switch button:hover,
+.layout-switch button:hover {
   color: var(--text);
-  background: var(--panel-3);
+  background: transparent;
   box-shadow: none;
 }
 
@@ -903,8 +1055,26 @@ body .commit-detail .commit-file.selected {
   box-shadow: var(--shadow);
 }
 
-.modal-layer { backdrop-filter: none; background: rgba(8, 11, 18, 0.55); }
+.modal-backdrop { backdrop-filter: none; background: rgba(8, 11, 18, 0.55); }
 .modal h2, .drawer h2 { font-size: 18px; font-weight: 550; letter-spacing: -0.4px; }
+
+#modalEyebrow:empty { display: none; }
+
+#editCommitMessageForm { gap: 16px; }
+
+#editCommitMessageForm textarea {
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+#editCommitTitle { font-weight: 600; }
+
+#editCommitMessageForm .notice {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
 .modal-body { padding: 20px; }
 
 .stash-issue-files {
@@ -1035,7 +1205,6 @@ body[data-theme] .repository-bar .toolbar-icon:hover:not(:disabled) {
 
 .toast, .review-toast { animation: ui-notice-in 160ms var(--motion-ease) both; }
 .welcome-card { animation: ui-notice-in 160ms var(--motion-ease) both; }
-.popover.motion-closing { animation-duration: 130ms; }
 
 @keyframes ui-notice-in {
   from { opacity: 0; transform: translateY(5px); }
@@ -1118,6 +1287,10 @@ body[data-theme] .repository-bar .toolbar-icon:hover:not(:disabled) {
 }
 
 .diff-context-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   min-width: 0;
   height: 28px;
   padding-inline: 6px;
@@ -1125,8 +1298,15 @@ body[data-theme] .repository-bar .toolbar-icon:hover:not(:disabled) {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 6px;
-  font-size: 11px;
+  font-size: 12px;
 }
+
+.diff-context-select:hover,
+.diff-context-select[aria-expanded="true"] { background: var(--panel-2); }
+.diff-context-select .icon,
+.diff-context-option .icon { width: 14px; height: 14px; }
+.diff-context-option { justify-content: space-between; }
+.diff-context-option[aria-pressed="true"] { color: var(--accent); }
 
 @media (max-width: 1120px) {
   .diff-context-control > span { display: none; }

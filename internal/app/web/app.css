@@ -1664,10 +1664,16 @@ input[type="checkbox"] {
   display: grid;
   place-items: center;
   padding: 24px;
+}
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
   background: rgba(5, 7, 10, 0.72);
   backdrop-filter: blur(2px);
+  pointer-events: none;
 }
 .modal {
+  position: relative;
   width: min(560px, 100%);
   max-height: 90vh;
   display: grid;
@@ -4948,63 +4954,28 @@ input, textarea, select {
 
 /* Modal */
 .modal-layer {
-  --modal-close-duration: 160ms;
-  opacity: 1;
-  transition: opacity var(--motion-normal) var(--motion-ease), backdrop-filter var(--motion-normal) var(--motion-ease);
-}
-.modal-layer:not(.hidden):not(.motion-closing) {
-  animation: gitdesk-backdrop-in var(--motion-normal) var(--motion-ease) both;
-}
-.modal-layer:not(.hidden):not(.motion-closing) .modal {
-  animation: gitdesk-modal-in var(--motion-slow) var(--motion-ease) both;
+  --modal-close-duration: 300ms;
 }
 .modal-layer.motion-closing {
-  opacity: 0;
   pointer-events: none;
 }
-.modal-layer.motion-closing .modal {
-  animation: gitdesk-modal-out 135ms var(--motion-exit) both;
-}
 .modal-layer:has(#settingsForm) {
-  --modal-close-duration: 220ms;
-  --modal-enter-offset: 12px;
-  --modal-enter-scale: .98;
-}
-.modal-layer:has(#settingsForm):not(.hidden):not(.motion-closing),
-.modal-layer:has(#settingsForm):not(.hidden):not(.motion-closing) .modal {
-  animation-duration: 260ms;
-}
-.modal-layer:has(#settingsForm).motion-closing {
-  animation: gitdesk-backdrop-in var(--modal-close-duration) var(--motion-exit) reverse both;
-}
-.modal-layer:has(#settingsForm).motion-closing .modal {
-  animation-duration: var(--modal-close-duration);
+  --modal-close-duration: 320ms;
 }
 
 /* Repository tools drawer */
-.drawer-backdrop {
-  transition: opacity var(--motion-normal) var(--motion-ease);
-}
-.drawer-layer:not(.hidden):not(.motion-closing) .drawer-backdrop {
-  animation: gitdesk-backdrop-in var(--motion-normal) var(--motion-ease) both;
-}
-.drawer-layer:not(.hidden):not(.motion-closing) .drawer {
-  animation: gitdesk-drawer-in var(--motion-slow) var(--motion-ease) both;
-}
 .drawer-layer.motion-closing { pointer-events: none; }
-.drawer-layer.motion-closing .drawer-backdrop { opacity: 0; }
-.drawer-layer.motion-closing .drawer {
-  animation: gitdesk-drawer-out 150ms var(--motion-exit) both;
-}
+.motion-closing > .modal-backdrop,
+.motion-closing > .drawer-backdrop { opacity: 0; }
 
 /* Menus */
-.popover:not(.hidden):not(.motion-closing) {
+.overlay-outgoing { pointer-events: none; }
+
+.popover {
   transform-origin: top left;
-  animation: gitdesk-popover-in 140ms var(--motion-ease) both;
 }
 .popover.motion-closing {
   pointer-events: none;
-  animation: gitdesk-popover-out 95ms var(--motion-exit) both;
 }
 .popover-item { transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease); }
 .popover-item:hover:not(:disabled) { transform: translateX(2px); }
@@ -5034,13 +5005,6 @@ input, textarea, select {
   transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), opacity var(--motion-fast) var(--motion-ease), transform var(--motion-normal) var(--motion-ease);
 }
 
-@keyframes gitdesk-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes gitdesk-modal-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
-@keyframes gitdesk-modal-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(6px) scale(.99); } }
-@keyframes gitdesk-drawer-in { from { opacity: .6; transform: translateX(28px); } to { opacity: 1; transform: none; } }
-@keyframes gitdesk-drawer-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(22px); } }
-@keyframes gitdesk-popover-in { from { opacity: 0; transform: translateY(-4px) scale(.985); } to { opacity: 1; transform: none; } }
-@keyframes gitdesk-popover-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-3px) scale(.99); } }
 @keyframes gitdesk-toast-in { from { opacity: 0; transform: translateX(14px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes gitdesk-panel-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes gitdesk-row-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }

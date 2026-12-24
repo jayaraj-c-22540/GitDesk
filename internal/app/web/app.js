@@ -874,8 +874,7 @@ function applyTheme() {
     wrapButton.title = label;
     wrapButton.setAttribute("aria-label", label);
   }
-  const context = $("#diffContextLines");
-  if (context) context.value = String(state.app?.preferences?.diffContext || 3);
+  renderDiffContext();
 }
 
 function renderApp(preserveSelection = true, reloadDiff = true) {
@@ -1274,13 +1273,15 @@ async function showBranchStashPreview(ref) {
 function showBranchSwitchChoice(target) {
   const repo = state.app?.repository;
   if (!repo) return;
+  const layer = $("#modalLayer");
+  const fresh = window.gitdeskMotion.retireOverlay(layer, 300);
   $("#modalEyebrow").textContent = "SWITCH BRANCH";
   $("#modalTitle").textContent = `Switch to ${target}?`;
   const hasPinnedChanges = repo.files.some(pinnedFilePath);
   $("#modalBody").innerHTML = `<p class="branch-switch-copy"><b>${html(repo.branch)}</b> has uncommitted changes.${hasPinnedChanges ? " Pinned files come with you when you choose Leave here." : ""}</p>`;
   $(".modal").style.width = "";
   $("#modalFooter").innerHTML = `<button class="secondary-button" data-command="close-modal">Cancel</button><button class="secondary-button" id="bringBranchChanges" title="Carry the current uncommitted changes to ${html(target)}">Bring changes</button><button class="primary-button" id="leaveBranchChanges" title="Save unpinned changes on ${html(repo.branch)} and switch branches">Leave here</button>`;
-  window.gitdeskMotion.openOverlay($("#modalLayer"));
+  window.gitdeskMotion.openOverlay(layer, { fresh });
 
   const run = async (mode, button) => {
     button.disabled = true;
@@ -1546,6 +1547,7 @@ function renderFiles(files, preserveSelection) {
   }
 
   const staged = files.filter(isIndexChanged).length;
+  if (!staged) setCommitEditorExpanded(false, false);
   window.gitdeskMotion.setVisible($("#commitPanel"), staged > 0, true);
   const partial = files.filter((file) => fileStageState(file) === "partial").length;
   $("#commitStageCount").textContent = staged
@@ -2656,9 +2658,9 @@ async function showCommit(id, { preserveSelection = false, openingHistory = fals
     const refs = refLabels(c.refs);
     replaceCommitInspector(`<div class="commit-inspector">
       <aside class="commit-file-pane">
-        <div class="commit-summary">
+        <div class="commit-summary history-commit-summary" data-commit-oid="${html(c.oid)}">
           <div class="commit-summary-kicker"><span>Commit</span><code>${html(shortOID(c.oid))}</code></div>
-          <h3 class="commit-summary-title" title="${html(c.subject)}">${html(c.subject)}</h3>
+          <h3 class="commit-summary-title"><button type="button" class="commit-message-trigger" data-expand-commit-message>${html(c.subject)}</button></h3>
           <div class="commit-summary-author">${avatar(c.author)}<div><strong>${html(c.author)}</strong><small>${html(c.email)} · ${html(new Date(c.date).toLocaleString())}</small></div></div>
           ${c.body ? `<p class="commit-body">${html(c.body)}</p>` : ""}
           ${refs.length ? `<div class="commit-refs">${refs.map((ref) => `<span class="history-ref" title="${html(ref)}">${html(ref)}</span>`).join("")}</div>` : ""}
@@ -2769,8 +2771,21 @@ async function showCommitRange(commitIDs) {
   }
 }
 
-$("#diffContextLines").addEventListener("change", (event) => {
-  state.diffContext = event.target.value;
+function diffContextLabel(value) {
+  if (value === "999999") return "Full file";
+  return value === "1" ? "1 line" : `${value} lines`;
+}
+
+function renderDiffContext() {
+  const label = diffContextLabel(state.diffContext);
+  $("#diffContextValue").textContent = label;
+  $("#diffContextLines").setAttribute("aria-label", `Diff context lines, ${label}`);
+}
+
+function setDiffContext(value) {
+  if (state.diffContext === value) return;
+  state.diffContext = value;
+  renderDiffContext();
   const target = visibleDiff()?.node;
   if (target?.id === "stashDiffView" && state.selectedBranchStashFile) {
     showBranchStashFile(state.selectedBranchStash.ref, state.selectedBranchStashFile);
@@ -2781,7 +2796,7 @@ $("#diffContextLines").addEventListener("change", (event) => {
     if (range) showRangeFile(range.from, range.to, state.selectedCommitFile);
     else showCommitFile(state.selectedCommit, state.selectedCommitFile);
   }
-});
+}
 
 async function showRangeFile(from, to, path) {
   const request = beginContentRequest(`Loading ${path}…`, $("#commitDiffView"));
@@ -2977,13 +2992,14 @@ async function perform(
 }
 
 function openPopover(anchor, content, width = 310) {
+  const pop = $("#popover");
+  const fresh = window.gitdeskMotion.retireOverlay(pop, 200);
   state.popoverAnchor?.setAttribute("aria-expanded", "false");
   state.popoverAnchor = anchor;
   anchor.setAttribute("aria-expanded", "true");
-  const pop = $("#popover");
   pop.innerHTML = content;
   pop.style.width = `${width}px`;
-  window.gitdeskMotion.openOverlay(pop);
+  window.gitdeskMotion.openOverlay(pop, { fresh });
   const rect = anchor.getBoundingClientRect();
   let left = Math.min(rect.left, window.innerWidth - width - 8);
   let top = rect.bottom + 5;
@@ -2997,9 +3013,10 @@ function openPopoverAt(x, y, content, width = 270) {
   state.popoverAnchor?.setAttribute("aria-expanded", "false");
   state.popoverAnchor = null;
   const pop = $("#popover");
+  const fresh = window.gitdeskMotion.retireOverlay(pop, 200);
   pop.innerHTML = content;
   pop.style.width = `${width}px`;
-  window.gitdeskMotion.openOverlay(pop);
+  window.gitdeskMotion.openOverlay(pop, { fresh });
   const left = Math.min(x, window.innerWidth - width - 8);
   const top = Math.min(y, window.innerHeight - pop.offsetHeight - 8);
   pop.style.left = `${Math.max(8, left)}px`;
@@ -3062,7 +3079,7 @@ function diffLineContextMenu(x, y) {
 function closePopover() {
   state.popoverAnchor?.setAttribute("aria-expanded", "false");
   state.popoverAnchor = null;
-  window.gitdeskMotion.closeOverlay($("#popover"), 140);
+  window.gitdeskMotion.closeOverlay($("#popover"), 200);
 }
 
 const selectorPopoverPanel = $("#popover");
@@ -3106,7 +3123,8 @@ function scheduleSelectorClose(anchor) {
   }, 260);
 }
 
-function enableSelectorHover(selector, open, available = () => true) {
+function enableSelectorHover(selector, open, available = () => true, delay = 180) {
+  const blockingOverlay = "#modalLayer:not(.hidden, .motion-closing), #drawerLayer:not(.hidden, .motion-closing)";
   selector.addEventListener("pointerenter", (event) => {
     if (event.pointerType !== "mouse") return;
     clearTimeout(selectorOpenTimer);
@@ -3114,25 +3132,60 @@ function enableSelectorHover(selector, open, available = () => true) {
       clearTimeout(selectorCloseTimer);
       return;
     }
+    if (selector.disabled || !available() || $(blockingOverlay)) return;
+    selector.classList.add("selector-hover-pending");
     selectorOpenTimer = setTimeout(() => {
+      selector.classList.remove("selector-hover-pending");
       const switchingHover = hoverSelector && state.popoverAnchor === hoverSelector &&
         !selectorPopoverPanel.contains(document.activeElement);
       if (!selector.disabled && available() &&
-          (switchingHover || selectorPopoverPanel.classList.contains("hidden")) &&
-          !$("#modalLayer:not(.hidden), #drawerLayer:not(.hidden)")) {
+          (switchingHover || selectorPopoverPanel.matches(".hidden, .motion-closing")) &&
+          !$(blockingOverlay)) {
         open(selector, { hover: true });
       }
-    }, 180);
+    }, delay);
   });
   selector.addEventListener("pointerleave", (event) => {
     if (event.pointerType !== "mouse") return;
     clearTimeout(selectorOpenTimer);
+    selector.classList.remove("selector-hover-pending");
     scheduleSelectorClose(selector);
+  });
+  selector.addEventListener("click", () => {
+    clearTimeout(selectorOpenTimer);
+    selector.classList.remove("selector-hover-pending");
   });
 }
 
-enableSelectorHover($(".repository-selector"), repositoryPopover);
+enableSelectorHover($(".repository-selector"), repositoryPopover, undefined, 1000);
 enableSelectorHover($(".branch-selector"), branchPopover, workspaceRepository);
+const contextButton = $("#diffContextLines");
+function openDiffContext(anchor, { hover = false } = {}) {
+  if (state.popoverAnchor !== anchor) {
+    hoverSelector = hover ? anchor : null;
+    const options = ["0", "1", "3", "5", "10", "20", "50", "100", "999999"];
+    openPopover(anchor, `<div class="popover-section">Diff context</div>${options.map((value) => {
+      const selected = value === state.diffContext;
+      return `<button type="button" class="popover-item diff-context-option" data-context-lines="${value}" aria-pressed="${selected}">
+        <span>${diffContextLabel(value)}</span>${selected ? icon("check") : ""}
+      </button>`;
+    }).join("")}`, 160);
+  }
+  if (!hover) $('[data-context-lines][aria-pressed="true"]', selectorPopoverPanel)?.focus();
+}
+enableSelectorHover(contextButton, openDiffContext, undefined, 0);
+$$("[data-menu]").forEach((menu) => {
+  menu.addEventListener("pointerenter", (event) => {
+    if (event.pointerType !== "mouse" || $("#modalLayer:not(.hidden), #drawerLayer:not(.hidden)")) return;
+    clearTimeout(selectorCloseTimer);
+    if (state.popoverAnchor === menu) return;
+    hoverSelector = menu;
+    applicationMenu(menu, menu.dataset.menu);
+  });
+  menu.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse") scheduleSelectorClose(menu);
+  });
+});
 selectorPopoverPanel.addEventListener("pointerleave", (event) => {
   if (event.pointerType === "mouse") scheduleSelectorClose(hoverSelector);
 });
@@ -3247,13 +3300,15 @@ function showModal({
   onSubmit,
   wide = false,
 }) {
+  const layer = $("#modalLayer");
+  const fresh = window.gitdeskMotion.retireOverlay(layer, 300);
   $("#modalEyebrow").textContent = eyebrow;
   $("#modalTitle").textContent = title;
   $("#modalBody").innerHTML = body;
   $(".modal").style.width = wide ? "min(860px,100%)" : "";
   $("#modalFooter").innerHTML =
     `<button class="secondary-button" data-command="close-modal">Cancel</button><button class="${danger ? "danger-button" : "primary-button"}" id="modalSubmit">${html(submit)}</button>`;
-  window.gitdeskMotion.openOverlay($("#modalLayer"));
+  window.gitdeskMotion.openOverlay(layer, { fresh });
   const submitButton = $("#modalSubmit");
   submitButton.onclick = async () => {
     const form = $("form", $("#modalBody"));
@@ -3507,20 +3562,22 @@ const dialogs = {
   editCommitMessage(commit) {
     const { path: repository, branch, head } = state.app.repository;
     const rewrite = commit.oid === head
-      ? "Editing this message replaces the latest commit with a new one."
-      : "Editing this message rewrites the selected commit and its descendants. GitDesk keeps a local recovery branch.";
+      ? "Saving replaces the latest commit."
+      : "Saving rewrites this commit and its descendants. GitDesk keeps a local recovery branch.";
     showModal({
+      eyebrow: "",
       title: "Edit commit message",
-      body: `<p class="notice warning">${rewrite} If any affected commits were pushed, updating the remote requires a separate force push with lease. Nothing is pushed automatically.</p>
-        <form class="form-grid">
-          <div class="field"><label for="editCommitTitle">Title</label>
-            <input id="editCommitTitle" name="title" value="${html(commit.subject)}" maxlength="200" required></div>
+      wide: true,
+      body: `<form class="form-grid" id="editCommitMessageForm">
+          <div class="field"><label for="editCommitTitle">Summary</label>
+            <textarea id="editCommitTitle" name="title" rows="2" maxlength="200" required>\n${html(commit.subject)}</textarea></div>
           <div class="field"><label for="editCommitDescription">Description (optional)</label>
-            <textarea id="editCommitDescription" name="description" rows="3">\n${html(commit.body?.trimEnd() || "")}</textarea></div>
+            <textarea id="editCommitDescription" name="description" rows="9">\n${html(commit.body?.trimEnd() || "")}</textarea></div>
+          <p class="notice warning">${rewrite} Updating any affected commits on the remote requires a separate force push with lease.</p>
         </form>`,
-      submit: "Confirm",
+      submit: "Save message",
       onSubmit: ({ title, description }, form) => {
-        const summary = title.trim();
+        const summary = title.replace(/\s*[\r\n]+\s*/g, " ").trim();
         if (!summary) {
           const input = $("#editCommitTitle", form);
           input.value = "";
@@ -3639,8 +3696,6 @@ const dialogs = {
           await api("/api/preferences", { method: "POST", body: preferences });
           state.app.preferences = preferences;
           state.diffContext = String(preferences.diffContext);
-          const contextSelect = $("#diffContextLines");
-          if (contextSelect) contextSelect.value = state.diffContext;
           applyTheme();
           const target =
             document.getElementById(state.currentDiffTarget) || $("#diffView");
@@ -3700,15 +3755,17 @@ function openDrawer(tab = "branches") {
     toast("Open a repository first", "Repository tools need an active Git worktree.", "error");
     return;
   }
+  const layer = $("#drawerLayer");
+  const fresh = window.gitdeskMotion.retireOverlay(layer, 300);
   state.drawer = tab;
-  window.gitdeskMotion.openOverlay($("#drawerLayer"));
+  window.gitdeskMotion.openOverlay(layer, { fresh });
   renderDrawer();
   restartMotion($("#drawerContent"));
 }
 function closeDrawer() {
   clearTimeout(drawerTransition);
   window.gitdeskMotion.finishContentChange($("#drawerContent"));
-  window.gitdeskMotion.closeOverlay($("#drawerLayer"), 170);
+  window.gitdeskMotion.closeOverlay($("#drawerLayer"), 300);
 }
 
 function switchDrawerTab(tab) {
@@ -4133,7 +4190,11 @@ async function setDiffMode(mode) {
     applyTheme();
     const target =
       document.getElementById(state.currentDiffTarget) || $("#diffView");
+    const { scrollTop, scrollLeft } = target;
     renderDiff(state.currentDiff, target, target?.dataset.diffNotice);
+    target.scrollTop = scrollTop;
+    target.scrollLeft = scrollLeft;
+    window.gitdeskMotion.enterDiffLayout(target, mode);
   } catch (error) {
     toast("Could not change diff layout", error.message, "error");
   }
@@ -4189,6 +4250,17 @@ function commandPalette(anchor) {
 }
 
 document.addEventListener("click", async (event) => {
+  if (event.target.closest("#diffContextLines")) {
+    openDiffContext(contextButton);
+    return;
+  }
+  const contextOption = event.target.closest("[data-context-lines]");
+  if (contextOption) {
+    closePopover();
+    contextButton.focus({ preventScroll: true });
+    setDiffContext(contextOption.dataset.contextLines);
+    return;
+  }
   const command = event.target.closest("[data-command]");
   if (command) {
     const name = command.dataset.command;
@@ -4207,7 +4279,7 @@ document.addEventListener("click", async (event) => {
   }
   const menu = event.target.closest("[data-menu]");
   if (menu) {
-    applicationMenu(menu, menu.dataset.menu);
+    if (state.popoverAnchor !== menu) applicationMenu(menu, menu.dataset.menu);
     return;
   }
   const diffLayout = event.target.closest("[data-diff-layout]");
@@ -4954,6 +5026,108 @@ async function submitCommit(body, summary) {
   }
 }
 
+function moveCommitPanel(panel, from, to, finish, restingBounds = to) {
+  window.gitdeskMotion.runSpring(panel, (progress) => {
+    const interpolate = (start, end) => start + (end - start) * progress;
+    const x = interpolate(from.left, to.left) - restingBounds.left;
+    const y = interpolate(from.top, to.top) - restingBounds.top;
+    const width = interpolate(from.width, to.width) / restingBounds.width;
+    const height = interpolate(from.height, to.height) / restingBounds.height;
+    return { transform: `translate(${x}px, ${y}px) scale(${width}, ${height})` };
+  }, finish, 440);
+}
+
+document.addEventListener("click", (event) => {
+  const summary = event.target.closest(".history-commit-summary");
+  if (!summary || $(".commit-message-layer") || event.target.closest("[data-history-action]")) return;
+  const trigger = $("[data-expand-commit-message]", summary);
+  const dock = document.createElement("div");
+  const from = summary.getBoundingClientRect();
+  dock.style.height = `${from.height}px`;
+  summary.before(dock);
+  const layer = document.createElement("div");
+  layer.className = "commit-message-layer";
+  const controls = document.createElement("div");
+  controls.className = "commit-message-controls";
+  controls.innerHTML = `
+    <button type="button" class="icon-button" aria-label="Edit commit message" title="Edit commit message" data-commit-action="edit-message" data-ref="${html(summary.dataset.commitOid)}">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4 4M4 20l4.5-1L20 7.5a2.8 2.8 0 0 0-4-4L4.5 15Z" /></svg>
+    </button>
+    <button type="button" class="icon-button" aria-label="Close commit details">${icon("x")}</button>`;
+  const edit = $('[data-commit-action="edit-message"]', controls);
+  const close = $("button:last-child", controls);
+  summary.append(controls);
+  summary.classList.add("commit-box", "commit-editor-expanded", "commit-message-reader");
+  summary.setAttribute("role", "dialog");
+  summary.setAttribute("aria-label", "Commit details");
+  layer.append(summary);
+  document.body.append(layer);
+  moveCommitPanel(summary, from, summary.getBoundingClientRect());
+  close.focus({ preventScroll: true });
+
+  function dismiss() {
+    if (layer.inert) return;
+    const current = summary.getBoundingClientRect();
+    window.gitdeskMotion.cancel(summary);
+    const expanded = summary.getBoundingClientRect();
+    const target = dock.getBoundingClientRect();
+    layer.inert = true;
+    const finish = () => {
+      controls.remove();
+      summary.classList.remove("commit-box", "commit-editor-expanded", "commit-message-reader");
+      summary.removeAttribute("role");
+      summary.removeAttribute("aria-label");
+      dock.replaceWith(summary);
+      layer.remove();
+      if (trigger.isConnected && !$("#modalLayer:not(.hidden), #drawerLayer:not(.hidden)"))
+        trigger.focus({ preventScroll: true });
+    };
+    if (target.width && target.height) moveCommitPanel(summary, current, target, finish, expanded);
+    else finish();
+  }
+  layer.addEventListener("click", (click) => {
+    if (edit.contains(click.target) || click.target === layer || close.contains(click.target) ||
+        click.target.closest('[data-history-action]:not([data-history-action="copy-sha"])')) dismiss();
+  });
+  layer.addEventListener("keydown", (key) => {
+    if (layer.inert || key.key !== "Escape") return;
+    key.preventDefault();
+    key.stopPropagation();
+    dismiss();
+  });
+});
+
+function setCommitEditorExpanded(expanded, animate = true) {
+  const form = $("#commitForm");
+  if (form.classList.contains("commit-editor-expanded") === expanded) return;
+  const panel = $("#commitPanel");
+  const from = form.getBoundingClientRect();
+  window.gitdeskMotion.cancel(form);
+  form.classList.remove("commit-editor-moving");
+  panel.style.minHeight = expanded ? `${form.offsetHeight}px` : "";
+  form.classList.toggle("commit-editor-expanded", expanded);
+  const to = form.getBoundingClientRect();
+  if (!animate || !from.width || !from.height || !to.width || !to.height) return;
+  if (!expanded) form.classList.add("commit-editor-moving");
+  moveCommitPanel(form, from, to, () => form.classList.remove("commit-editor-moving"));
+}
+
+$("#commitForm").addEventListener("focusin", (event) => {
+  if (event.target.matches("#commitSummary, #commitDescription") && !$("#commitButton").disabled)
+    setCommitEditorExpanded(true);
+});
+
+$("#commitForm").addEventListener("focusout", (event) => {
+  if (!event.currentTarget.contains(event.relatedTarget)) setCommitEditorExpanded(false);
+});
+
+$("#commitForm").addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !event.currentTarget.classList.contains("commit-editor-expanded")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  $('[data-tab="changes"]').focus({ preventScroll: true });
+});
+
 $("#commitForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   if ($("#commitButton").disabled) return;
@@ -5112,7 +5286,7 @@ document.addEventListener("keydown", (event) => {
   } else if (key === "g" && event.shiftKey && repo) {
     event.preventDefault();
     commands["open-remote"]();
-  } else if (key === "g" && repo?.files.length) {
+  } else if (key === "g" && repo?.files.some(isIndexChanged)) {
     event.preventDefault();
     $('[data-tab="changes"]').click();
     $("#commitSummary").focus();
