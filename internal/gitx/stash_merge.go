@@ -17,13 +17,15 @@ func (e *StashLocalOverlap) Error() string {
 }
 
 // RestoreStash preserves Git's index-aware restore when the paths do not overlap.
-func (r Runner) RestoreStash(ref string) (string, error) {
+func (r Runner) RestoreStash(ref string, stageRestored ...bool) (string, error) {
 	state, err := r.WorkingTreeState()
 	if err != nil {
 		return "", err
 	}
-	if state.HasChanges {
-		paths, err := r.stashMergePaths(ref)
+	stage := len(stageRestored) > 0 && stageRestored[0]
+	var paths []string
+	if state.HasChanges || stage {
+		paths, err = r.stashMergePaths(ref)
 		if err != nil {
 			return "", err
 		}
@@ -44,7 +46,35 @@ func (r Runner) RestoreStash(ref string) (string, error) {
 			return "", &StashLocalOverlap{Paths: overlaps}
 		}
 	}
+	if stage {
+		return r.restoreAndStageStash(ref, paths)
+	}
 	return r.Run("stash", "pop", "--index", ref)
+}
+
+func (r Runner) restoreAndStageStash(ref string, paths []string) (string, error) {
+	oid, err := r.Run("rev-parse", "--verify", ref)
+	if err != nil {
+		return "", err
+	}
+	out, err := r.Run("stash", "apply", "--index", strings.TrimSpace(oid))
+	if err != nil {
+		return "", err
+	}
+	if len(paths) > 0 {
+		args := append([]string{"--literal-pathspecs", "add", "--all", "--"}, paths...)
+		if _, err := r.Run(args...); err != nil {
+			return "", fmt.Errorf("changes were restored but staging failed; the stash was kept: %w", err)
+		}
+	}
+	current, err := r.Run("rev-parse", "--verify", ref)
+	if err != nil || current != oid {
+		return "", errors.New("changes were restored and staged, but the stash list changed before cleanup")
+	}
+	if _, err := r.Run("stash", "drop", ref); err != nil {
+		return "", fmt.Errorf("changes were restored and staged, but removing the stash failed: %w", err)
+	}
+	return out, nil
 }
 
 func (r Runner) stashMergePaths(ref string) ([]string, error) {

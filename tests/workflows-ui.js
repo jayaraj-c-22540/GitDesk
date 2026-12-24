@@ -463,13 +463,13 @@ async function verifyBranchStashList(repo) {
   await page.locator('[data-branch-stash-file="saved untracked.txt"]').waitFor();
   await page.locator('[data-branch-stash-action="restore"]').click();
   await ready();
-  await panel.getByText("This branch has no saved changes.").waitFor();
-  await panel.getByRole("button", { name: "Back to changes" }).click();
+  await panel.waitFor({ state: "hidden" });
   await page.locator("#changesPanel").waitFor();
   assert.match(git(repo, "diff", "--cached"), /LIVE OTHER/);
+  assert.match(git(repo, "diff", "--cached", "--", "saved untracked.txt"), /leave on main/);
   assert.equal(fs.readFileSync(path.join(repo, "saved untracked.txt"), "utf8"), "leave on main\n");
   fs.unlinkSync(path.join(repo, "saved untracked.txt"));
-  await action("unstage", { paths: [tracked] });
+  await action("unstage", { paths: [tracked, "saved untracked.txt"] });
   await refresh();
   assert.deepEqual(errors, []);
 }
@@ -1203,10 +1203,13 @@ async function verifyCleanChangesSidebar() {
 
   write(repo, name, "new unstaged change\n");
   await refresh();
+  await row(name).waitFor();
+  await commitForm.waitFor({ state: "hidden" });
+  assert(await commitButton.isDisabled(), "unstaged changes enabled the commit button");
+  await row(name).locator(".file-stage-toggle").click();
   await commitForm.waitFor();
   assert.equal(await commitForm.locator("#commitSummary").inputValue(), "Draft summary");
   assert.equal(await commitForm.locator("#commitDescription").inputValue(), "Draft description");
-  assert(await commitButton.isDisabled(), "unstaged changes enabled the commit button");
   assert.equal(await amend.getAttribute("aria-pressed"), "false");
   await amend.click();
   assert.equal(await amend.getAttribute("aria-pressed"), "true");
@@ -1215,7 +1218,6 @@ async function verifyCleanChangesSidebar() {
   assert.equal(await amend.getAttribute("aria-pressed"), "false");
   assert.match(await commitButton.innerText(), /^Commit to /);
   const originalHead = git(repo, "rev-parse", "HEAD");
-  await row(name).locator(".file-stage-toggle").click();
   await commitButton.click();
   await clean.waitFor();
   assert.equal(git(repo, "log", "-1", "--format=%B"), "Draft summary\n\nDraft description");

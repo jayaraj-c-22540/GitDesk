@@ -257,14 +257,20 @@
                 </button>
               </div>
               <div class="file-list" id="fileList"></div>
-              <form class="commit-box hidden" id="commitForm">
+              <div class="hidden" id="commitPanel">
+              <form class="commit-box" id="commitForm">
                 <div class="commit-heading">
                   <label for="commitSummary">Commit</label>
                   <span class="commit-stage-count" id="commitStageCount" aria-live="polite"
                     >Nothing staged</span>
-                  <button type="button" class="tiny-button" id="draftCommit" title="Draft a commit message with Copilot" disabled>Draft with AI</button>
                   <button type="button" class="tiny-button" id="commitAmend" aria-pressed="false" title="Amend the last commit" disabled>
                     Amend
+                  </button>
+                  <button type="button" class="tiny-button" id="draftCommit" aria-label="Draft a commit message with Copilot" title="Draft a commit message with Copilot" disabled>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M10 3l2.2 6.8L19 12l-6.8 2.2L10 21l-2.2-6.8L1 12l6.8-2.2L10 3Z" />
+                      <path d="M19 3v6m-3-3h6m-3 10v4m-2-2h4" />
+                    </svg>
                   </button>
                 </div>
                 <input
@@ -287,6 +293,7 @@
                   <span><span id="commitActionLabel">Commit to</span> <span id="commitBranch">branch</span></span>
                 </button>
               </form>
+              </div>
             </div>
 
             <div class="tab-panel history-panel hidden" id="historyPanel">

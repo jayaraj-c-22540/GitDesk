@@ -406,14 +406,14 @@ button:not(:disabled):active,
 
 .selector-text small {
   color: var(--subtle);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0;
   text-transform: none;
 }
 
 .selector-text strong {
   color: var(--text);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 550;
 }
 
@@ -490,7 +490,7 @@ button:not(:disabled):active,
   height: 100%;
   padding-inline: 8px;
   color: var(--subtle);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
 }
 
@@ -554,7 +554,7 @@ button:not(:disabled):active,
 }
 
 .changes-panel > .file-search { margin-block-start: 8px; }
-.file-search input { font-size: 11px; }
+.file-search input { font-size: 12px; }
 .file-toolbar {
   display: flex;
   align-items: center;
@@ -572,6 +572,8 @@ button:not(:disabled):active,
 #stashChangesButton {
   margin-inline-start: auto;
   flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 #cycleFileScope[data-scope="staged"] {
@@ -605,7 +607,8 @@ button:not(:disabled):active,
   gap: 8px;
   min-width: 0;
   padding: 4px 0;
-  font-size: 10px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .stage-toggle-box {
@@ -682,8 +685,8 @@ body .commit-detail .commit-file.selected {
 [data-review-file].selected .file-kind,
 .commit-file.selected .badge { color: #ffffff; background: #005cc5; }
 
-.file-path strong { font-size: 12px; font-weight: 500; }
-.file-path small { color: var(--subtle); font-size: 10px; }
+.file-path strong { font-size: 13px; font-weight: 500; }
+.file-path small { color: var(--subtle); font-size: 11px; }
 .file-path small:empty, .commit-file-copy small:empty { display: none; }
 
 .file-row .badge {
@@ -692,6 +695,8 @@ body .commit-detail .commit-file.selected {
 }
 
 .file-row.conflicted .badge { color: var(--red); }
+
+#commitPanel { flex: none; }
 
 .commit-box {
   gap: 9px;
@@ -706,9 +711,14 @@ body .commit-detail .commit-file.selected {
 }
 
 .commit-stage-count {
-  color: var(--subtle);
-  font-size: 10px;
+  color: var(--muted);
+  font-size: 11px;
 }
+
+.commit-heading .tiny-button { font-size: 11px; }
+
+.branch-stash-banner { font-size: 12px; }
+.branch-stash-banner .secondary-button { font-size: 13px; }
 
 .commit-box input,
 .commit-box textarea,
@@ -723,7 +733,7 @@ body .commit-detail .commit-file.selected {
 }
 
 .commit-box textarea { min-height: 60px; }
-.commit-button { min-height: 38px; border-radius: 8px; font-size: 12px; }
+.commit-button { min-height: 38px; border-radius: 8px; font-size: 13px; }
 
 .history-day {
   padding: 8px 16px;
@@ -743,8 +753,8 @@ body .commit-detail .commit-file.selected {
 }
 
 .history-item::before { display: none; }
-.history-subject { font-size: 12px; font-weight: 500; }
-.history-meta { font-size: 10px; }
+.history-subject { font-size: 13px; font-weight: 500; }
+.history-meta { font-size: 11px; }
 .history-refs { margin-top: 5px; }
 .history-ref { border: 0; background: var(--panel-2); }
 
@@ -925,8 +935,8 @@ body .commit-detail .commit-file.selected {
 .tool-card:hover { box-shadow: none; }
 .notice { background: var(--panel-inset); border-color: var(--line-soft); border-radius: 8px; }
 .toast { padding: 13px 16px; background: var(--panel-2); border-color: var(--line); border-radius: 10px; box-shadow: var(--shadow); }
-.status-bar { padding-inline: 16px; color: var(--subtle); background: var(--chrome); border-top-color: var(--line-soft); }
-.status-bar button { color: var(--subtle); font-size: 10px; }
+.status-bar { padding-inline: 16px; color: var(--muted); background: var(--chrome); border-top-color: var(--line-soft); font-size: 11px; }
+.status-bar button { color: var(--muted); font-size: inherit; }
 
 .review-header { padding: 18px 22px 0; background: var(--toolbar-bg); border-bottom-color: var(--line); }
 .review-brand-mark { color: var(--accent); background: var(--accent-soft); border: 0; border-radius: 10px; }

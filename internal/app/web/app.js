@@ -1487,7 +1487,6 @@ function renderFiles(files, preserveSelection) {
   const clean = files.length === 0;
   $("#changesSearch").classList.toggle("hidden", clean);
   $("#changesToolbar").classList.toggle("hidden", clean);
-  $("#commitForm").classList.toggle("hidden", clean);
   if (clean) setCommitAmend(false);
   const conflictCount = files.filter((file) => file.conflicted).length;
   $("#overviewConflicts").textContent = conflictCount;
@@ -1547,6 +1546,7 @@ function renderFiles(files, preserveSelection) {
   }
 
   const staged = files.filter(isIndexChanged).length;
+  window.gitdeskMotion.setVisible($("#commitPanel"), staged > 0, true);
   const partial = files.filter((file) => fileStageState(file) === "partial").length;
   $("#commitStageCount").textContent = staged
     ? `${staged} staged ${staged === 1 ? "file" : "files"}${partial ? ` · ${partial} partial` : ""}`
@@ -4472,9 +4472,14 @@ document.addEventListener("click", async (event) => {
       ? (restore ? "branch-stash-restore" : "branch-stash-discard")
       : (restore ? "stash-restore" : "stash-drop");
     const ok = await perform(action, {
-      ref, options: { stashOID: state.selectedBranchStash?.oid },
+      ref, options: { stashOID: state.selectedBranchStash?.oid, stageRestored: String(restore) },
     }, restore ? "Saved changes restored" : "Stash discarded");
-    if (ok) finishStashAction();
+    if (ok && restore) {
+      if (!state.branchStashListOpen) finishStashAction();
+      const changes = $('[data-tab="changes"]');
+      changes.click();
+      changes.focus({ preventScroll: true });
+    } else if (ok) finishStashAction();
     return;
   }
   const bulk = event.target.closest("[data-bulk-action]");
@@ -4951,6 +4956,7 @@ async function submitCommit(body, summary) {
 
 $("#commitForm").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if ($("#commitButton").disabled) return;
   const summary = $("#commitSummary").value.trim();
   if (!summary) return;
   const amend = $("#commitAmend").getAttribute("aria-pressed") === "true";
@@ -5067,7 +5073,7 @@ document.addEventListener("keydown", (event) => {
   if (!(event.ctrlKey || event.metaKey)) return;
   const key = event.key.toLowerCase();
   const repo = workspaceRepository();
-  if (key === "enter" && repo?.files.length) {
+  if (key === "enter" && repo?.files.some(isIndexChanged)) {
     event.preventDefault();
     $("#commitForm").requestSubmit();
   } else if (key === "k") {

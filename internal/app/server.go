@@ -1210,10 +1210,7 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		if e := stashRefOK(); e != nil {
 			return "", e
 		}
-		// Restore the stash exactly, including its index state. This is used by
-		// the manual Stash workflow; branch-switch managed stashes continue to
-		// use the guarded branch-stash-restore path below.
-		return g.RestoreStash(q.Ref)
+		return g.RestoreStash(q.Ref, q.Options["stageRestored"] == "true")
 	case "stash-merge", "branch-stash-merge":
 		if err := stashRefOK(); err != nil {
 			return "", err
@@ -1275,7 +1272,7 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		if _, err := g.ManagedBranchStash(q.Ref); err != nil {
 			return "", err
 		}
-		return g.RestoreStash(q.Ref)
+		return g.RestoreStash(q.Ref, q.Options["stageRestored"] == "true")
 	case "branch-stash-discard":
 		if e := stashRefOK(); e != nil {
 			return "", e
