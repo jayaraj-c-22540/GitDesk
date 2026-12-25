@@ -34,9 +34,10 @@ func (e *Error) Error() string {
 }
 
 type Runner struct {
-	Dir         string
-	Progress    func(string)
-	environment []string
+	AccountHost, AccountUser, AccountHelper string
+	Dir                                     string
+	Progress                                func(string)
+	environment                             []string
 }
 
 func IsRepository(path string) (string, error) {
@@ -94,7 +95,12 @@ func (r Runner) runCommand(ctx context.Context, input []byte, preview bool, args
 			r.Progress("Connecting to remote (authentication may be required)…")
 		}
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
+	command := args
+	if r.AccountHost != "" {
+		prefix := "credential.https://" + r.AccountHost + "."
+		command = append([]string{"-c", prefix + "username=" + r.AccountUser, "-c", prefix + "helper=", "-c", prefix + "helper=" + r.AccountHelper}, args...)
+	}
+	cmd := exec.CommandContext(ctx, "git", command...)
 	cmd.WaitDelay = time.Second
 	cmd.Dir = r.Dir
 	cmd.Env = append(
@@ -315,7 +321,7 @@ func (r Runner) State() (RepositoryState, error) {
 	state.Tags = tags
 	state.Stashes = stashes
 	state.Worktrees = worktrees
-	state.RemoteName, state.RemoteURL = primaryRemote(state.Upstream, remotes)
+	state.RemoteName, state.RemoteURL = PrimaryRemote(state.Upstream, remotes)
 	state.RemoteWebURL, state.Provider = RemoteWebURL(state.RemoteURL)
 	state.DefaultBranch = r.DefaultBranch(state.RemoteName, branches)
 	if _, err := os.Stat(filepath.Join(r.Dir, ".gitattributes")); err == nil {
@@ -531,7 +537,7 @@ func (r Runner) Remotes() ([]RemoteInfo, error) {
 	return items, nil
 }
 
-func primaryRemote(upstream string, remotes []RemoteInfo) (string, string) {
+func PrimaryRemote(upstream string, remotes []RemoteInfo) (string, string) {
 	name := ""
 	if upstream != "" {
 		name, _, _ = strings.Cut(upstream, "/")

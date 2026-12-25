@@ -3,13 +3,17 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 )
 
 type Preferences struct {
+	DefaultAccount    string `json:"defaultAccount"`
+	InitialBranch     string `json:"initialBranch"`
 	Theme             string `json:"theme"`
 	Editor            string `json:"editor"`
 	Terminal          string `json:"terminal"`
@@ -29,7 +33,23 @@ type DraftTemplate struct {
 	Instructions string `json:"instructions"`
 }
 
+type Account struct {
+	Verified int64
+	Checked  int64
+	Readable bool
+	ID       string
+	Name     string
+	Host     string
+	User     string
+	Owner    string
+	Protocol string
+}
+
 type Config struct {
+	Favorites   map[string]bool
+	LastOpened  map[string]int64
+	Accounts    []Account
+	Assignments map[string]string
 	Templates   []DraftTemplate     `json:"draftTemplates,omitempty"`
 	Pinned      map[string][]string `json:"pinned,omitempty"`
 	Reviews     map[string]Review   `json:"reviews,omitempty"`
@@ -95,6 +115,10 @@ func (s *Store) SetCurrent(path string) error {
 	defer s.mu.Unlock()
 	s.cfg.Current = path
 	if path != "" {
+		if s.cfg.LastOpened == nil {
+			s.cfg.LastOpened = map[string]int64{}
+		}
+		s.cfg.LastOpened[path] = time.Now().Unix()
 		next := []string{path}
 		for _, item := range s.cfg.Recent {
 			if item != path && len(next) < 20 {
@@ -204,9 +228,33 @@ func (s *Store) saveLocked() error {
 
 func clone(cfg Config) Config {
 	copyOf := cfg
+	copyOf.Favorites = maps.Clone(cfg.Favorites)
+	copyOf.LastOpened = maps.Clone(cfg.LastOpened)
+	copyOf.Accounts = slices.Clone(cfg.Accounts)
+	copyOf.Assignments = maps.Clone(cfg.Assignments)
 	copyOf.Reviews = nil
 	copyOf.Pinned = nil
 	copyOf.Templates = slices.Clone(cfg.Templates)
 	copyOf.Recent = append([]string(nil), cfg.Recent...)
 	return copyOf
+}
+
+func (s *Store) ChangeAccounts(change func(*Config) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.cfg
+	next := clone(old)
+	next.Pinned, next.Reviews = old.Pinned, old.Reviews
+	if next.Assignments == nil {
+		next.Assignments = map[string]string{}
+	}
+	if err := change(&next); err != nil {
+		return err
+	}
+	s.cfg = next
+	if err := s.saveLocked(); err != nil {
+		s.cfg = old
+		return err
+	}
+	return nil
 }

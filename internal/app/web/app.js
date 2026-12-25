@@ -775,7 +775,16 @@ async function handleGitOperationError(error, retry) {
     showFetchTagConflictDialog(error);
     return true;
   }
-  if (error.code === "GIT_FETCH_AUTH" || error.code === "GIT_FETCH_REMOTE" ||
+  if (error.code === "GIT_FETCH_AUTH" || error.code === "GIT_REMOTE_AUTH") {
+    showModal({
+      title: "Check your Git account",
+      body: "<p>Check the account assigned to this repository. Use Test connection to update an HTTPS token or check SSH access, then retry the operation.</p>",
+      submit: "Manage accounts",
+      onSubmit: () => accountPage(true),
+    });
+    return true;
+  }
+  if (error.code === "GIT_FETCH_REMOTE" ||
       error.code === "GIT_FETCH_NETWORK" || error.code === "GIT_FETCH_REF_LOCK" ||
       error.code === "GIT_FETCH_FAILED") {
     showFetchRecoveryDialog(error, retry);
@@ -786,7 +795,6 @@ async function handleGitOperationError(error, retry) {
 
 function showFetchRecoveryDialog(error, retry) {
   const copy = {
-    GIT_FETCH_AUTH: ["Authentication is required", "GitDesk could not authenticate with the remote. Update your credential helper or remote credentials, then retry."],
     GIT_FETCH_REMOTE: ["Remote is unavailable", "GitDesk could not find the configured remote repository. Verify the remote URL and access permissions."],
     GIT_FETCH_NETWORK: ["Remote could not be reached", "GitDesk could not connect to the remote. Check your network or VPN connection, then retry."],
     GIT_FETCH_REF_LOCK: ["A local ref is blocked", "Git could not update a local reference. Close other Git clients, refresh the repository, and retry."],
@@ -877,7 +885,7 @@ async function refresh({ quiet = false, preserveSelection = true } = {}) {
     const branchChanged = previous?.branch !== repository?.branch;
     const headChanged = previous?.head !== repository?.head;
     if ((pathChanged || branchChanged) && state.branchStashListOpen) setBranchStashListVisible(false);
-    if (!state.app) state.diffContext = String(next?.preferences?.diffContext || 3);
+    if (!state.app) state.diffContext = String(next?.preferences?.diffContext ?? 3);
     state.app = next;
     if (pathChanged) {
       state.selectedFile = null;
@@ -934,6 +942,8 @@ function renderApp(preserveSelection = true, reloadDiff = true) {
   renderWorkspace();
   $(".branch-selector").disabled = !repo;
   $("#syncButton").disabled = !repo || state.busy;
+  updateAvatar();
+  refreshMetadata();
   renderRecent(app?.recent || []);
   if (state.repositoryManagerOpen) renderRepositoryManager();
   $("#commitAmend").disabled = !repo?.head;
@@ -1042,6 +1052,7 @@ function workspaceRepository() {
 function renderWorkspace() {
   const hasRepository = !!state.app?.repository;
   const showManager = state.repositoryManagerOpen;
+  $("#app").classList.toggle("managing",showManager);
   for (const control of $$("#repositoryBar > :not(.repository-selector), #openRemoteButton, .status-bar > [data-command]")) {
     control.inert = showManager;
   }
@@ -1053,6 +1064,10 @@ function renderWorkspace() {
 function setRepositoryManagerVisible(visible) {
   if (state.repositoryManagerOpen === visible) return;
   state.repositoryManagerOpen = visible;
+  if (!visible) {
+    state.settingsOpen = false;
+    $("#settingsPage").replaceChildren();
+  }
   renderWorkspace();
   if (visible) {
     closeDrawer();
@@ -1062,27 +1077,95 @@ function setRepositoryManagerVisible(visible) {
   }
 }
 
+let repoDetails = {};
+let metadataKey;
+function profileLabel(path) {
+  const account = state.app.Accounts?.find(p => p.ID === state.app.Assignments?.[path]);
+  if (account) return account.Name;
+  return systemLabel(repoDetails[path]?.host);
+}
+function accountBadge(path) {
+  return `<span class="profile-tag" data-profile-path="${html(path)}">${html(profileLabel(path))}</span>`;
+}
+function updateAvatar() {
+  const path=state.app.repository?.path;
+  const label=path ? profileLabel(path) : "Accounts";
+  const avatar=$("#accountAvatar");
+  avatar.textContent=path ? label.replace("System · ","").slice(0,2).toUpperCase() : "+";
+  avatar.title="Accounts · "+label;
+}
+async function refreshMetadata(force=false) {
+  const repo=state.app.repository;
+  const key=JSON.stringify([state.repositoryManagerOpen,state.app.recent,repo?.branch,repo?.remoteUrl]);
+  if (!force && key===metadataKey) return;
+  metadataKey=key;
+  try {
+    const details=await api("/api/accounts/hosts"+(state.repositoryManagerOpen?"?status=1":""),{loading:false});
+    if(metadataKey!==key)return;
+    repoDetails=details;
+    for(const tag of $$("[data-profile-path]"))tag.textContent=profileLabel(tag.dataset.profilePath);
+    updateAvatar();
+    if(state.repositoryManagerOpen)renderRepositoryManager();
+  } catch { metadataKey=null; }
+}
+
 function renderRepositoryManager() {
+  const accounts=!!state.accountsOpen;
+  const settings=!!state.settingsOpen;
+  $("#repositoryManager").classList.toggle("settings-page",settings);
+  if(!settings)$("#settingsPage").replaceChildren();
+  $("#repositoryManager").classList.toggle("accounts-page",accounts);
+  $("#repositoryManagerTitle").textContent=settings?"Settings":accounts?"Accounts":"Manage repositories";
+  for(const button of $$(".manager-nav [data-command]"))button.classList.toggle("active",button.dataset.command===(settings?"settings":accounts?"accounts":"manage-repositories"));
+  $("#repositoryManagerBackLabel").textContent=state.app.repository?"Back to workspace":"Back to welcome";
+  if(settings)return;
+  if(accounts)return renderAccounts();
   const recent = state.app?.recent || [];
   const current = state.app?.repository?.path;
   const query = $("#repositoryManagerFilter").value.trim().toLowerCase();
-  const paths = recent.filter((path) => path.toLowerCase().includes(query));
-
+  const filter=$("#accountFilter");
+  const selected=filter.value;
+  const labels=[...new Set(recent.map(profileLabel))];
+  filter.innerHTML='<option value="">All accounts</option>'+labels.map(label=>`<option>${html(label)}</option>`).join("");
+  if(labels.includes(selected))filter.value=selected;
+  filter.onchange=renderRepositoryManager;
+  const scope=$("#repoScope"), order=$("#repoOrder");
+  scope.onchange=order.onchange=renderRepositoryManager;
+  const paths=recent.filter(path=>(!scope.value || (scope.value==="favorite" ? repoDetails[path]?.favorite==="true" : repoDetails[path]?.host==="")) &&
+    (!filter.value||profileLabel(path)===filter.value)&&
+    [path,profileLabel(path),repoDetails[path]?.branch].join(" ").toLowerCase().includes(query));
+  if(order.value==="name")paths.sort((a,b)=>basename(a).localeCompare(basename(b)));
+  if(order.value==="status")paths.sort((a,b)=>(repoDetails[a]?.status||"").localeCompare(repoDetails[b]?.status||""));
   $("#repositoryManagerBackLabel").textContent =
     current ? "Back to workspace" : "Back to welcome";
   $("#repositoryManagerList").innerHTML = paths.map((path) => {
     const name = html(basename(path));
     const escapedPath = html(path);
     const openLabel = path === current ? "Go to workspace" : "Open";
+    const info=repoDetails[path]||{};
     return `<li class="tool-card repository-manager-row">
-      ${icon("repository", "selector-icon")}
-      <div class="tool-card-main"><strong>${name}${path === current ? ' <span class="repository-manager-current">Current</span>' : ""}</strong><small title="${escapedPath}">${escapedPath}</small></div>
+      <button class="star" aria-label="Favorite ${name}" aria-pressed="${info.favorite==='true'}" data-star="${escapedPath}">${info.favorite==="true"?"★":"☆"}</button>
+      <div class="tool-card-main"><strong>${name} ${path === current ? ' <span class="repository-manager-current">Current</span>' : ""}</strong><small title="${escapedPath}">${escapedPath}</small></div>
+      <button class="repo-profile" data-change-profile="${escapedPath}" title="Change account">${accountBadge(path)}</button>
+      <span class="repo-branch">${html(info.branch||"—")}</span>
+      <div class="repo-health">${html(info.status||"Checking…")}<small>${Number(info.opened)?relativeDate(new Date(info.opened*1000).toISOString()):""}</small></div>
       <div class="tool-card-actions">
-        <button type="button" class="secondary-button" data-open-path="${escapedPath}" aria-label="${openLabel} (${name})">${openLabel}</button>
-        <button type="button" class="secondary-button" data-remove-path="${escapedPath}" aria-label="Remove ${name} from list">Remove from list</button>
+        <button type="button" class="secondary-button" ${info.status==="Missing"?"disabled":""} data-open-path="${escapedPath}" aria-label="${openLabel} (${name})">${openLabel}</button>
+<details class="repo-more"><summary aria-label="Repository actions">•••</summary><button type="button" class="secondary-button" data-remove-path="${escapedPath}" aria-label="Remove ${name} from list">Remove from list</button></details>
       </div>
     </li>`;
   }).join("");
+  for(const button of $$("[data-star]"))button.onclick=async()=>{
+    try{await api("/api/accounts",{method:"POST",body:{Action:"favorite",Path:button.dataset.star}});await refreshMetadata(true);}
+    catch(e){toast("Cannot update favorites",e.message,"error");}
+  };
+  for(const button of $$("[data-change-profile]"))button.onclick=()=>{
+    const path=button.dataset.changeProfile;
+    showModal({title:"Change account",eyebrow:basename(path),submit:"Apply account",
+      body:`<form class="form-grid"><select class="settings-select" name="profile" aria-label="Account"><option value="">${html(systemLabel(repoDetails[path]?.host))}</option>${profileOptions(state.app.Assignments?.[path])}</select><small>Remote addresses and commit author details stay unchanged.</small></form>`,
+      onSubmit:async v=>{try{await accountAction({Action:"assign",Path:path,Profile:{ID:v.profile}});}catch(e){toast("Cannot assign account",e.message,"error");return false;}}
+    });
+  };
   $("#repositoryManagerEmpty").textContent = paths.length ? "" :
     recent.length ? "No repositories match your search." : "Open, clone, or create a repository to add it here.";
 }
@@ -1092,7 +1175,7 @@ function renderRecent(items) {
   $("#recentList").innerHTML = items
     .map(
       (path) =>
-        `<div class="recent-item" data-open-path="${html(path)}">${icon("repository", "selector-icon")}<button class="recent-item-text" data-open-path="${html(path)}"><strong>${html(basename(path))}</strong><small>${html(path)}</small></button><button class="recent-remove icon-button" data-remove-path="${html(path)}" title="Remove from list" aria-label="Remove ${html(basename(path))} from recent repositories">${icon("x")}</button></div>`,
+        `<div class="recent-item" data-open-path="${html(path)}">${icon("repository", "selector-icon")}<button class="recent-item-text" data-open-path="${html(path)}"><strong>${html(basename(path))} ${accountBadge(path)}</strong><small>${html(path)}</small></button><button class="recent-remove icon-button" data-remove-path="${html(path)}" title="Remove from list" aria-label="Remove ${html(basename(path))} from recent repositories">${icon("x")}</button></div>`,
     )
     .join("");
 }
@@ -2981,6 +3064,12 @@ async function perform(
     toast("GitDesk is busy", "Wait for the current operation to finish, then try again.", "error");
     return false;
   }
+  const repo = state.app?.repository;
+  if (["push", "branch-publish"].includes(name) && repo?.head === "(initial)" &&
+      (!values.ref || values.ref === repo.branch)) {
+    showPushSourceDialog(values);
+    return false;
+  }
   setBusy(true, success.replace(/ completed$/, "…"));
   try {
     const request = ["fetch", "fetch-replace-tags", "pull", "push", "branch-publish", "tag-push", "update-from-default", "resolve-divergence"].includes(name)
@@ -3030,6 +3119,17 @@ async function perform(
       await reviewForcePush(values, error);
       return false;
     }
+    if (error.code === "GIT_PUSH_REPOSITORY_UNAVAILABLE") {
+      const remote = repo.remotes.find(r => r.name === (values.remote || repo.remoteName));
+      showMissingDestination(remote, !values.force && ["push", "branch-publish"].includes(name)
+        ? () => perform(name, values, success, { refreshState, refreshHistory, notify }) : null);
+      return false;
+    }
+    if (["push", "branch-publish"].includes(name) && error.code === "GIT_PUSH_NO_SOURCE") {
+      await refresh({ quiet: true });
+      showPushSourceDialog(values);
+      return false;
+    }
     if (name === "resolve-divergence" || name === "cherry-pick") await refresh({ quiet: true });
     const handled = await handleGitOperationError(error, () =>
       perform(name, values, success, { refreshState, refreshHistory, notify }),
@@ -3039,6 +3139,55 @@ async function perform(
   } finally {
     setBusy(false);
   }
+}
+
+function showMissingDestination(remote, retryPush) {
+  const url = remote?.push || remote?.fetch || "";
+  const github = /^(?:https:\/\/|git@|ssh:\/\/git@)github\.com[/:]([\w.-]+\/[\w.-]+?)\.git\/?$/i.exec(url);
+  showModal({
+    eyebrow: "PUBLISH",
+    title: "Repository not found or access denied",
+    body: `<div class="form-grid">
+      <p>${github ? "GitHub couldn’t open <strong>" + html(github[1]) + "</strong>." : "Git couldn’t reach the destination repository."} Check the owner, repository name and write access.</p>
+      ${github ? `<div class="notice">Adding a remote only saves its address. If this is a new project, create an empty repository on GitHub without a README, license or .gitignore, then retry the push.</div>
+      <button type="button" class="secondary-button" data-command="open-github-create">Create repository on GitHub ↗</button>` : ""}
+      <button type="button" class="secondary-button" data-command="accounts">Manage accounts</button>
+      <button type="button" class="secondary-button" id="reviewDestination">Review remotes</button>
+    </div>`,
+    submit: retryPush ? "Retry push" : "Close",
+    onSubmit: () => retryPush ? retryPush() : true,
+  });
+  $("#reviewDestination").onclick = () => { closeModal(); openDrawer("remotes"); };
+}
+
+function showPushSourceDialog(values) {
+  const repo = state.app?.repository;
+  const branch = repo?.branch || "";
+  const hasCommit = !!repo?.head && repo.head !== "(initial)";
+  const empty = !hasCommit && !repo.files.length;
+  showModal({
+    eyebrow: "PUSH RECOVERY",
+    title: hasCommit ? "The selected branch is not local" : "Create a commit before pushing",
+    body: hasCommit
+      ? `<p>Git couldn’t find the push source <code>${html(values.ref || branch)}</code>. Review the local branch and destination before retrying.</p>`
+      : `<p><strong>${html(branch)}</strong> has no commits yet.</p><div class="notice">${empty
+        ? "Create README.md with the repository name and commit it locally as “Initial commit”. Click Publish branch again when you’re ready to push."
+        : "Review your changes, stage the files you want and make your first commit. Then publish the branch."}</div>`,
+    submit: hasCommit ? "Review push options" : empty ? "Create initial commit" : "Review changes",
+    onSubmit: async () => {
+      if (hasCommit) {
+        commands["push-options"]();
+        return false;
+      }
+      if (!empty) {
+        commands["show-changes"]();
+        return true;
+      }
+      const ok = await perform("initial-readme", { path: repo.path, ref: branch }, "Initial commit created", { refreshHistory: true });
+      if (!ok) await refresh({ quiet: true });
+      return true;
+    },
+  });
 }
 
 function openPopover(anchor, content, width = 310, { palette = false } = {}) {
@@ -3145,7 +3294,7 @@ function repositoryPopover(anchor, { hover = false } = {}) {
   const recent = state.app?.recent || [];
   openPopover(
     anchor,
-    `<div class="popover-section">Repositories</div>${recent.map((path) => `<button class="popover-item" data-open-path="${html(path)}">${icon("repository", "selector-icon")}<span><strong>${html(basename(path))}</strong><small>${html(path)}</small></span>${path === state.app?.repository?.path ? `<span class="checkmark">${icon("check")}</span>` : ""}</button>`).join("")}<div class="popover-divider"></div><button class="popover-item" data-command="manage-repositories">Manage repositories</button><button class="popover-item" data-command="open-repository">Open repository…</button><button class="popover-item" data-command="clone-repository">Clone repository…</button><button class="popover-item" data-command="create-repository">Create repository…</button>`,
+    `<div class="popover-section">Repositories</div>${recent.map((path) => `<button class="popover-item" data-open-path="${html(path)}">${icon("repository", "selector-icon")}<span><strong>${html(basename(path))} ${accountBadge(path)}</strong><small>${html(path)}</small></span>${path === state.app?.repository?.path ? `<span class="checkmark">${icon("check")}</span>` : ""}</button>`).join("")}<div class="popover-divider"></div><button class="popover-item" data-command="manage-repositories">Manage repositories</button><button class="popover-item" data-command="accounts">Manage accounts</button><button class="popover-item" data-command="open-repository">Open repository…</button><button class="popover-item" data-command="clone-repository">Clone repository…</button><button class="popover-item" data-command="create-repository">Create repository…</button>`,
   );
 }
 
@@ -3260,6 +3409,7 @@ function applicationMenu(anchor, type) {
       ["open-repository", "Open repository…", "Ctrl+O"],
       ["clone-repository", "Clone repository…", "Ctrl+Shift+O"],
       ["manage-repositories", "Manage repositories", ""],
+      ["accounts", "Manage accounts", ""],
       ["-"],
       ["open-folder", "Show in file manager", "Ctrl+Shift+F"],
       ["open-terminal", "Open in terminal", "Ctrl+`"],
@@ -3324,6 +3474,7 @@ function applicationMenu(anchor, type) {
     "open-repository",
     "clone-repository",
     "manage-repositories",
+    "accounts",
     "palette",
     "settings",
     "shortcut-help",
@@ -3487,6 +3638,303 @@ async function openPath(path) {
   }
 }
 
+function profileOptions(selected = "") {
+  return (state.app.Accounts || []).map(p =>
+    `<option value="${p.ID}" ${selected === p.ID ? "selected" : ""}>${html(p.Name)} · ${html(p.Host)}</option>`).join("");
+}
+
+async function accountAction(body) {
+  const result = await api("/api/accounts", { method: "POST", body });
+  await refresh({ quiet: true });
+  return result;
+}
+
+function accountPage(show, settings=false) {
+  state.settingsOpen=settings;
+  state.accountsOpen = show;
+  setRepositoryManagerVisible(true);
+  renderRepositoryManager();
+  $("#repositoryManager").scrollTop=0;
+  $("#repositoryManagerTitle").focus();
+  refreshMetadata(true);
+  if(!window.gitdeskMotion.reduced)$(".repository-manager-inner").animate([{opacity:.4,transform:"translateY(8px)"},{opacity:1,transform:"none"}],{duration:340,easing:"cubic-bezier(.2,.8,.2,1)"});
+}
+
+function systemLabel(host) {
+  if (host === "") return "Local only";
+  if (!host) return "System Git";
+  const provider = {
+    "github.com": "GitHub", "ssh.github.com": "GitHub",
+    "gitlab.com": "GitLab", "bitbucket.org": "Bitbucket",
+    "zrepository.zohocorpcloud.in": "Zoho",
+  }[host];
+  return "System · " + (typeof provider === "string" ? provider : host);
+}
+
+function renderAccounts() {
+  const profiles = state.app.Accounts || [];
+  const assignments = state.app.Assignments || {};
+  const groups = new Map();
+  for (const path of state.app.recent || []) {
+    if (assignments[path]) continue;
+    const Name = profileLabel(path);
+    if (!groups.has(Name)) groups.set(Name, {Name, ID:"", paths:[]});
+    groups.get(Name).paths.push(path);
+  }
+  const list = $("#repositoryManagerList");
+  $("#repositoryManagerTitle").textContent = "Accounts";
+  $("#repositoryManagerEmpty").textContent = "";
+  list.innerHTML = `<li class="account-intro"><span>${profiles.length?"Manage access and repository assignments.":"Add a profile to connect your repositories, or continue using system Git."}</span>
+    <button class="primary-button" data-command="add-account">Add account</button></li>` +
+    [...profiles, ...groups.values()].map(p => {
+      const paths = p.ID ? Object.keys(assignments).filter(path => assignments[path] === p.ID)
+        : p.paths;
+      return `<li class="account-group">
+        <div class="account-heading"><span class="account-avatar">${html((p.User||p.Name.replace("System · ","")).slice(0,2).toUpperCase())}</span>
+        <div class="tool-card-main"><strong>${html(p.Name)}${p.ID && state.app.preferences.defaultAccount===p.ID?" · Default":""}</strong><small>${p.ID ? html(p.User+" · "+p.Host+" · "+p.Protocol.toUpperCase()+" · "+(p.Verified>p.Checked ? "GitHub verified "+relativeDate(new Date(p.Verified*1000).toISOString()) : p.Checked ? (p.Readable?"Read check passed":"Check failed")+" "+relativeDate(new Date(p.Checked*1000).toISOString()) : "Untested")) : "Uses your existing Git configuration"}</small></div>
+        ${githubProfile(p)?`<button class="primary-button" data-connect="${p.ID}">${p.Verified?"Reconnect":"Connect GitHub"}</button>`:""}
+        ${p.ID ? `<details class="account-options"><summary aria-label="Account actions">•••</summary><div><button class="secondary-button" data-edit-profile="${p.ID}">Edit</button><button class="secondary-button" data-test-account="${p.ID}">Test connection</button>
+        ${p.Protocol==="https"?`<button class="secondary-button" data-disconnect="${p.ID}">Disconnect</button>`:""}<button class="secondary-button" data-remove-account="${p.ID}">Remove</button></div></details>` : ""}</div>
+        <details open class="mapped"><summary>${paths.length} repositor${paths.length===1?"y":"ies"}</summary>
+        ${paths.map(path => `<div class="account-row"><button class="tool-card-main" data-open-path="${html(path)}"><strong>${html(basename(path))}</strong><small>${html(path)}</small></button>
+          <select class="settings-select" data-assign="${html(path)}" aria-label="Account for ${html(basename(path))}"><option value="">${html(systemLabel(repoDetails[path]?.host))}</option>${profileOptions(p.ID)}</select></div>`).join("") || "<p>No repositories assigned</p>"}
+      </details></li>`;
+    }).join("");
+  for (const el of $$("[data-assign]", list)) el.onchange = async () => {
+    try {
+      await accountAction({Action:"assign", Path:el.dataset.assign, Profile:{ID:el.value}});
+    } catch (e) { renderAccounts(); toast("Assignment failed", e.message, "error"); }
+  };
+  for (const p of profiles) {
+    const connect=list.querySelector('[data-connect="'+p.ID+'"]');
+    if(connect)connect.onclick=()=>connectGithub(p);
+    const disconnect=list.querySelector('[data-disconnect="'+p.ID+'"]');
+    if(disconnect)disconnect.onclick=()=>showModal({
+      title:"Disconnect "+p.Name+"?",danger:true,submit:"Disconnect",
+      body:`<p>Ask Git’s credential helper to forget ${html(p.User)} on ${html(p.Host)}. This may sign you out in other repositories and tools using the same credential. Your profile and remotes will remain.</p>`,
+      onSubmit:async()=>{
+        try{await accountAction({Action:"disconnect",Profile:{ID:p.ID}});}
+        catch(e){toast("Disconnect failed",e.message,"error");return false;}
+      }
+    });
+    list.querySelector('[data-edit-profile="'+p.ID+'"]').onclick=()=>showModal({
+      title:"Edit account", eyebrow:p.Host, submit:"Save account",
+      body:`<form class="form-grid">${field("Name","Display name",p.Name,{required:true})}${field("Owner","Default owner or group",p.Owner,{required:true})}<small>Existing remote addresses will stay unchanged.</small></form>`,
+      onSubmit:async v=>{
+        try { await accountAction({Action:"edit",Profile:{ID:p.ID,...v}}); }
+        catch(e){toast("Cannot edit account",e.message,"error");return false;}
+      }
+    });
+    list.querySelector('[data-remove-account="'+p.ID+'"]').onclick = () => showModal({
+      title: "Remove "+p.Name+"?", danger:true, submit:"Remove account",
+      body:"<p>Assigned repositories will use system Git. Files, remotes and credentials in external helpers are kept.</p>",
+      onSubmit: async () => {
+        try { await accountAction({Action:"remove", Profile:p}); }
+        catch(e) { toast("Removal failed", e.message,"error"); return false; }
+      }
+    });
+    list.querySelector('[data-test-account="'+p.ID+'"]').onclick = () => showModal({
+      title:"Test connection", eyebrow:p.Host,
+      body:`<form class="form-grid">${field("Owner","Owner or group",p.Owner,{required:true})}${field("Repository","Existing private repository", "", {required:true})}
+      ${p.Protocol==="https" ? field("Password","New access token (optional)","",{type:"password",help:"Leave blank to test saved access. A new token replaces the helper entry after a read check. GitDesk uses a supported global helper or an 8-hour memory cache."}) : "<p>Uses your SSH configuration. For multiple keys, use a separate SSH host alias per account.</p>"}
+      <div role="status" id="accountResult">Read access only. Public repositories can allow anonymous reads.</div></form>`,
+      submit:"Test connection",
+      onSubmit:async v=>{
+        const status=$("#accountResult");
+        status.textContent="Checking access…";
+        try {
+          status.textContent=(await accountAction({...v,Action:"test",Profile:p})).message;
+          const token=status.closest("form")?.elements.Password;
+          if(token)token.value="";
+        }
+        catch(e){status.textContent=e.message; await refresh({quiet:true});}
+        return false;
+      }
+    });
+  }
+}
+
+function addAccount(done) {
+  showModal({
+    title:"Add account",
+    body:`<form class="form-grid two">
+      <div class="field full"><label for="providerPicker">Provider</label><select id="providerPicker"><option value="github.com">GitHub</option><option value="gitlab.com">GitLab</option><option value="bitbucket.org">Bitbucket</option><option value="zrepository.zohocorpcloud.in">Zoho</option><option value="">Custom Git server</option></select></div>
+      ${field("Name","Display name","",{required:true,placeholder:"Personal or Work"})}
+      ${field("User","Username","",{required:true})}
+      ${field("Host","Git host","github.com",{required:true,help:"Domain only, or your SSH host alias"})}
+      <div class="field"><label>Connection</label><select name="Protocol"><option value="https">HTTPS</option><option value="ssh">SSH</option></select></div>
+      ${field("Owner","Default owner or group","",{full:true})}
+      <div class="full">Defaults to your username. For nested groups use organization/team. You can test access and add a token on the Accounts page.</div></form>`,
+    submit:"Add account",
+    onSubmit:async v=>{
+      try {
+        const result=await accountAction({Action:"add",Profile:{...v,Owner:v.Owner.trim()||v.User.trim()}});
+        if(done){done(result.id);return false;}
+      } catch(e){toast("Could not add account",e.message,"error");return false;}
+    }
+  });
+  const picker=$("#providerPicker");
+  const host=$("#modalBody [name=Host]");
+  picker.onchange=()=>{
+    host.value=picker.value;
+    host.closest(".field").classList.toggle("hidden",!!picker.value);
+    if(!picker.value)host.focus();
+  };
+  picker.onchange();
+}
+
+function githubProfile(profile) {
+  return profile?.Host==="github.com" && profile.Protocol==="https";
+}
+
+function github(Action,Account,options={}) {
+  return api("/api/accounts/github",{method:"POST",body:{Action,Account,...options}});
+}
+
+function connectGithub(profile) {
+  showModal({
+    title:"Connect GitHub", eyebrow:profile.User,
+    body:`<form class="form-grid">
+      <p>Verify your GitHub username and enable repository browsing. GitDesk uses the configured credential helper or an eight-hour memory cache.</p>
+      ${field("Token","Personal access token","",{type:"password",help:"Leave blank to use existing Git credentials. Git Credential Manager may open your browser."})}
+      <small role="status" id="githubResult"></small></form>`,
+    submit:"Connect",
+    onSubmit:async v=>{
+      const status=$("#githubResult");
+      status.textContent="Verifying account…";
+      try {
+        const data=await github("connect",profile.ID,{Token:v.Token});
+        await refresh({quiet:true});
+        toast("Connected to GitHub",data.login+" · "+data.helper);
+        return true;
+      } catch(e){status.textContent=e.message;return false;}
+    }
+  });
+}
+
+function confirmHosting(v) {
+  const name=v.Repository||v.name;
+  const path=state.app.repository.path;
+  let created=false;
+  showModal({
+    title:"Create on GitHub?", eyebrow:v.Owner+"/"+name,
+    body:`<form class="form-grid"><label class="field">Visibility<select name="visibility"><option value="private">Private</option><option value="public">Public · visible to everyone</option></select></label>
+      <p>Creates an empty GitHub repository and connects it as <strong>${html(v.remote||"origin")}</strong>. Use Publish branch to send commits separately.</p>
+      <div role="status" id="hostingResult"></div></form>`,
+    submit:"Create on GitHub",
+    onSubmit:async values=>{
+      const status=$("#hostingResult");
+      if(state.app.repository?.path!==path)return false;
+      try {
+        if(!created){
+          status.textContent="Creating repository…";
+          await github("create",v.Account,{Owner:v.Owner,Name:name,Private:values.visibility==="private"});
+          created=true;
+          status.textContent="Created on GitHub. Connecting the local repository…";
+          if(!status.isConnected || state.app.repository?.path!==path)return false;
+          $("#modalSubmit").textContent="Connect existing repository";
+          $("#modalBody select").disabled=true;
+        }
+        return await perform("remote-add",{remote:v.remote||"origin",options:{account:v.Account,owner:v.Owner,repository:name}},"Connected to GitHub");
+      }catch(e){status.textContent=e.message;return false;}
+    }
+  });
+}
+
+function githubControls(form,kind,choice,owner,name) {
+  const details=$("#profileDetails");
+  const cloning=kind==="cloneRepository";
+  details.insertAdjacentHTML("afterbegin", cloning ?
+    `<div class="host-controls"><button class="secondary-button" type="button" id="browseGithub">Browse GitHub</button><select aria-label="GitHub repository" id="githubRepos" class="hidden"></select><small role="status"></small></div>` :
+    `<label class="host-controls">Destination<select name="destination"><option value="connect">Connect existing repository</option><option value="host">Create new on GitHub…</option></select></label>`);
+  const controls=$(".host-controls",form);
+  let page=1;
+  if(cloning){
+    const picker=$("#githubRepos"), browse=$("#browseGithub");
+    picker.onchange=()=>{
+      if(!picker.value)return;
+      [owner.value,name.value]=picker.value.split("/");
+      name.dispatchEvent(new Event("input",{bubbles:true}));
+    };
+    browse.onclick=async()=>{
+      const id=choice.value;
+      const status=$("small",controls);
+      browse.disabled=true;
+      try{
+        const repos=await github("list",id,{Page:page});
+        if(choice.value!==id)return;
+        picker.classList.remove("hidden");
+        for(const repo of repos)picker.add(new Option(repo.full_name,repo.full_name));
+        page++;
+        browse.textContent="Load more";
+        browse.hidden=repos.length<50;
+        status.textContent=picker.length===1?"No accessible repositories.":"";
+      }catch(e){status.textContent=e.message;}
+      finally{browse.disabled=false;}
+    };
+  }
+  return (p,reset)=>{
+    const enabled=githubProfile(p);
+    controls.classList.toggle("hidden",!enabled);
+    if(cloning && reset){
+      page=1;
+      $("#githubRepos").replaceChildren(new Option("Select repository",""));
+      $("#githubRepos").classList.add("hidden");
+      $("#browseGithub").hidden=false;
+      $("#browseGithub").textContent="Browse GitHub";
+      $("small",controls).textContent="";
+    }
+    if(cloning)return false;
+    form.elements.destination.disabled=!enabled;
+    if(reset)form.elements.destination.value="connect";
+    const hosting=enabled&&form.elements.destination.value==="host";
+    $("#modalSubmit").textContent=kind==="remote"?(hosting?"Review publication":"Connect remote"):(hosting?"Create locally and review…":"Create repository");
+    return hosting;
+  };
+}
+
+function setupProfileForm(kind, draft={}, selected="") {
+  const form=$("#modalBody form");
+  const url=form.elements.URL || form.elements.url;
+  form.insertAdjacentHTML("afterbegin",`<div class="field full"><label for="profileChoice">Account</label><div class="path-control"><select id="profileChoice" name="Account" class="settings-select"><option value="">${kind==="createRepository"?"Local only":"Custom URL · system Git"}</option>${profileOptions(selected)}</select><button type="button" class="secondary-button" id="addProfile">Add account</button></div></div>
+    <div class="field full" id="profileDetails"><label>Owner or group</label><input name="Owner">
+    ${kind==="createRepository"?"":"<label>Repository name</label><input name='Repository'>"}
+    <small id="profilePreview"></small></div>`);
+  const choice=form.elements.Account;
+  if(kind==="remote" && !selected)choice.value=state.app.Assignments?.[state.app.repository.path]||"";
+  if(kind!=="remote" && !selected && state.app.Accounts?.some(p=>p.ID===state.app.preferences.defaultAccount))choice.value=state.app.preferences.defaultAccount;
+  const owner=form.elements.Owner;
+  const name=form.elements.Repository || form.elements.name;
+  for(const [key,val] of Object.entries(draft)){
+    const input=form.elements[key];
+    if(input && key!=="Account") {
+      if(input.type==="checkbox")input.checked=val;
+      else input.value=val;
+    }
+  }
+  $("#addProfile").onclick=()=>{
+    const saved=Object.fromEntries(new FormData(form));
+    for(const el of form.querySelectorAll("input[type=checkbox]"))saved[el.name]=el.checked;
+    addAccount(id=>kind==="remote"?commands["new-remote"](null,saved,id):dialogs[kind](saved,id));
+  };
+  const updateHosting=githubControls(form,kind,choice,owner,name);
+  if(kind==="remote"&&!name.value)name.value=state.app.repository.name;
+  function preview(reset){
+    const p=state.app.Accounts?.find(item=>item.ID===choice.value);
+    const hosting=updateHosting(p,reset);
+    $("#profileDetails").classList.toggle("hidden",!p);
+    owner.required=!!p;
+    if(form.elements.Repository)name.required=!!p;
+    if(url){url.disabled=!!p;url.closest(".field").classList.toggle("hidden",!!p);}
+    if(!p)return;
+    if(reset)owner.value=p.Owner;
+    $("#profilePreview").textContent=(p.Protocol==="ssh"?"ssh://git@":"https://")+p.Host+"/"+owner.value+"/"+(name.value||"repository")+".git"+(hosting?" · Review visibility before creating on GitHub.":kind==="cloneRepository"?"":" · Links an existing remote. No hosted repository is created.");
+  }
+  choice.onchange=()=>preview(true);
+  form.addEventListener("input",()=>preview(false));
+  preview(true);
+}
+
 const dialogs = {
   openRepository() {
     showModal({
@@ -3496,7 +3944,7 @@ const dialogs = {
       onSubmit: (v) => openPath(v.path),
     });
   },
-  cloneRepository() {
+  cloneRepository(draft={}, selected="") {
     showModal({
       title: "Clone a repository",
       wide: true,
@@ -3508,6 +3956,7 @@ const dialogs = {
           await remoteOperation("/api/repositories/clone", {
             method: "POST",
             body: {
+              Account:v.Account, Owner:v.Owner, Repository:v.Repository,
               URL: v.URL,
               Path: v.Path,
               Branch: v.Branch,
@@ -3521,19 +3970,21 @@ const dialogs = {
           toast("Repository cloned", v.Path);
           return true;
         } catch (e) {
-          toast("Clone failed", e.message, "error");
+          if (e.code === "GIT_REMOTE_AUTH") await handleGitOperationError(e);
+          else toast("Clone failed", e.message, "error");
           return false;
         } finally {
           setBusy(false);
         }
       },
     });
+    setupProfileForm("cloneRepository",draft,selected);
   },
-  createRepository() {
+  createRepository(draft={}, selected="") {
     showModal({
       title: "Create a repository",
       wide: true,
-      body: `<form class="form-grid two"><div class="field full"><label>Parent directory</label><div class="path-control"><input name="path" id="createPath" required placeholder="/home/you/projects"><button type="button" class="secondary-button" data-pick="#createPath">Browse</button></div></div>${field("name", "Repository name", "", { required: true })}${field("initialBranch", "Initial branch", "main", { required: true })}<div class="field inline"><label><input type="checkbox" name="readme" value="true" checked> Add README</label></div><div class="field inline"><label><input type="checkbox" name="addIgnore" value="true"> Add basic .gitignore</label></div><div class="field full"><label>License text (optional)</label><textarea name="licenseText" rows="4" placeholder="Paste license text"></textarea></div></form>`,
+      body: `<form class="form-grid two"><div class="field full"><label>Parent directory</label><div class="path-control"><input name="path" id="createPath" required placeholder="/home/you/projects"><button type="button" class="secondary-button" data-pick="#createPath">Browse</button></div></div>${field("name", "Repository name", "", { required: true })}${field("initialBranch", "Initial branch", state.app.preferences.initialBranch || "main", { required: true })}<div class="field inline"><label><input type="checkbox" name="readme" value="true" checked> Add README</label></div><div class="field inline"><label><input type="checkbox" name="addIgnore" value="true"> Add basic .gitignore</label></div><div class="field full"><label>License text (optional)</label><textarea name="licenseText" rows="4" placeholder="Paste license text"></textarea></div></form>`,
       submit: "Create repository",
       onSubmit: async (v) => {
         setBusy(true, "Creating repository…");
@@ -3541,6 +3992,7 @@ const dialogs = {
           await api("/api/repositories/create", {
             method: "POST",
             body: {
+              Account:v.destination==="host"?"":v.Account, Owner:v.Owner,
               path: v.path,
               name: v.name,
               initialBranch: v.initialBranch,
@@ -3556,6 +4008,7 @@ const dialogs = {
           await refresh({ quiet: true, preserveSelection: false });
           setRepositoryManagerVisible(false);
           toast("Repository created", v.name);
+          if(v.destination==="host"){confirmHosting(v);return false;}
           return true;
         } catch (e) {
           toast("Creation failed", e.message, "error");
@@ -3565,6 +4018,7 @@ const dialogs = {
         }
       },
     });
+    setupProfileForm("createRepository",draft,selected);
   },
   newBranch(target = state.app.repository.branch) {
     showModal({
@@ -3682,16 +4136,17 @@ const dialogs = {
   },
   settings(highlight = "") {
     const p = state.app.preferences;
-    const authRemote = state.app.repository?.remoteUrl || "";
-    showModal({
-      title: "Settings",
-      wide: true,
-      body: `<form class="settings-layout" id="settingsForm">
+    if (!$("#modalLayer").classList.contains("hidden")) closeModal();
+    accountPage(false,true);
+    const page=$("#settingsPage");
+    page.innerHTML = `<form class="settings-layout" id="settingsForm">
         <aside class="settings-nav" aria-label="Settings sections">
           <button type="button" class="settings-nav-item active" data-settings-section="appearance">${icon("settings")}<span><strong>Appearance</strong><small>Theme and surface</small></span></button>
           <button type="button" class="settings-nav-item" data-settings-section="diff">${icon("panel-left-close")}<span><strong>Diff</strong><small>Layout and review</small></span></button>
           <button type="button" class="settings-nav-item" data-settings-section="git">${icon("git-branch")}<span><strong>Git behavior</strong><small>Pull and confirmations</small></span></button>
-          <button type="button" class="settings-nav-item" data-settings-section="auth">${icon("settings")}<span><strong>Git authentication</strong><small>Remote credentials</small></span></button>
+          <button type="button" class="settings-nav-item" data-settings-section="auth">${icon("settings")}<span><strong>Accounts</strong><small>Profiles and access</small></span></button>
+          <button type="button" class="settings-nav-item" data-settings-section="identity">${icon("git-branch")}<span><strong>Git identity</strong><small>Commit name and email</small></span></button>
+          <button type="button" class="settings-nav-item" data-settings-section="advanced">${icon("terminal")}<span><strong>Advanced</strong><small>Git diagnostics</small></span></button>
           <button type="button" class="settings-nav-item" data-settings-section="tools">${icon("terminal")}<span><strong>External tools</strong><small>Editor, terminal, Copilot</small></span></button>
         </aside>
         <div class="settings-panels">
@@ -3710,7 +4165,7 @@ const dialogs = {
             </div>
             <div class="settings-card">
               <div class="settings-card-copy"><strong>Context lines</strong><small>Unchanged lines shown around each change.</small></div>
-              <select name="diffContext" class="settings-select" aria-label="Default diff context"><option value="0" ${p.diffContext === 0 ? "selected" : ""}>0 lines</option><option value="1" ${p.diffContext === 1 ? "selected" : ""}>1 line</option><option value="3" ${(p.diffContext || 3) === 3 ? "selected" : ""}>3 lines</option><option value="5" ${p.diffContext === 5 ? "selected" : ""}>5 lines</option><option value="10" ${p.diffContext === 10 ? "selected" : ""}>10 lines</option><option value="20" ${p.diffContext === 20 ? "selected" : ""}>20 lines</option><option value="50" ${p.diffContext === 50 ? "selected" : ""}>50 lines</option><option value="100" ${p.diffContext === 100 ? "selected" : ""}>100 lines</option><option value="999999" ${p.diffContext === 999999 ? "selected" : ""}>Full file</option></select>
+              <select name="diffContext" class="settings-select" aria-label="Default diff context"><option value="0" ${p.diffContext === 0 ? "selected" : ""}>0 lines</option><option value="1" ${p.diffContext === 1 ? "selected" : ""}>1 line</option><option value="3" ${(p.diffContext ?? 3) === 3 ? "selected" : ""}>3 lines</option><option value="5" ${p.diffContext === 5 ? "selected" : ""}>5 lines</option><option value="10" ${p.diffContext === 10 ? "selected" : ""}>10 lines</option><option value="20" ${p.diffContext === 20 ? "selected" : ""}>20 lines</option><option value="50" ${p.diffContext === 50 ? "selected" : ""}>50 lines</option><option value="100" ${p.diffContext === 100 ? "selected" : ""}>100 lines</option><option value="999999" ${p.diffContext === 999999 ? "selected" : ""}>Full file</option></select>
             </div>
             <label class="settings-card settings-toggle"><span class="settings-card-copy"><strong>Wrap long lines</strong><small>Keep wide source lines inside the diff pane.</small></span><input type="checkbox" name="wrapDiff" value="true" ${p.wrapDiff !== false ? "checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
             <label class="settings-card settings-toggle"><span class="settings-card-copy"><strong>Hide whitespace-only changes</strong><small>Ignore indentation and spacing-only edits in diffs.</small></span><input type="checkbox" name="hideWhitespace" value="true" ${p.hideWhitespace ? "checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
@@ -3723,14 +4178,29 @@ const dialogs = {
             </div>
             <label class="settings-card settings-toggle"><span class="settings-card-copy"><strong>Confirm discarded changes</strong><small>Ask before restoring or deleting local edits.</small></span><input type="checkbox" name="confirmDiscard" value="true" ${p.confirmDiscard ? "checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
             <label class="settings-card settings-toggle"><span class="settings-card-copy"><strong>Confirm force pushes</strong><small>Require review before replacing remote history.</small></span><input type="checkbox" name="confirmForcePush" value="true" ${p.confirmForcePush ? "checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
+            <label class="settings-card settings-field"><strong>Initial branch for new repositories</strong><input name="initialBranch" value="${html(p.initialBranch || "main")}" required></label>
           </section>
           <section class="settings-panel" data-settings-panel="auth">
-            <div class="settings-heading"><h3>Git authentication</h3><p>Save HTTPS credentials through Git’s configured credential helper. GitDesk never stores the token in the repository or remote URL.</p></div>
-            <div class="auth-setup-card"><div class="auth-setup-icon">${icon("repository")}</div><div><strong>Connect this repository</strong><small>Credentials are saved by Git’s credential helper and used for fetch, pull, and push.</small></div><span class="auth-protocol-badge">HTTPS</span></div>
-            <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Remote URL</strong><small>Credentials are scoped to this remote host.</small></div><input name="authRemote" value="${html(authRemote)}" placeholder="https://example.com/team/repository.git" autocomplete="url" spellcheck="false"></div>
-            <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Username</strong><small>Use the username required by your Git provider.</small></div><input name="authUsername" autocomplete="username"></div>
-            <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Token or password</strong><small>For most providers, use a personal access token. It is passed to Git only for verification.</small></div><div class="auth-secret-field"><input name="authPassword" type="password" autocomplete="new-password"><button type="button" class="icon-button" data-toggle-auth-password aria-label="Show token" title="Show token">${icon("eye")}</button></div></div>
-            <div class="notice">GitDesk uses your operating system’s Git credential helper. If no helper is configured, ask Git to use Keychain, libsecret, or Git Credential Manager before saving credentials. SSH remotes use your configured SSH agent/key and do not use this form.</div>
+            <div class="settings-heading"><h3>Accounts</h3><p>Manage sign-in and repository assignments across GitDesk.</p></div>
+            <div class="settings-card"><div class="settings-card-copy"><strong>${state.app.repository ? accountBadge(state.app.repository.path) : "No repository selected"}</strong><small>${html(state.app.repository?.name || "Accounts are available before opening a project.")}</small></div><button type="button" class="primary-button" data-command="accounts">Manage accounts</button></div>
+            <label class="settings-card"><strong>Default for create and clone</strong><select class="settings-select" name="defaultAccount"><option value="">Ask each time</option>${profileOptions(p.defaultAccount)}</select></label>
+            ${(state.app.Accounts||[]).map(p=>`<div class="settings-card"><strong>${html(p.Name)}</strong><span>${html(p.User+" · "+p.Host)}</span></div>`).join("")}
+          </section>
+          <section class="settings-panel" data-settings-panel="identity">
+            <div class="settings-heading"><h3>Git identity</h3><p>Author details for future commits. Signing in to a remote does not change these values.</p></div>
+            <select id="identityScope" aria-label="Identity scope" class="settings-select"><option value="">Global · all repositories</option>${state.app.repository?`<option value="${html(state.app.repository.path)}">This repository · ${html(state.app.repository.name)}</option>`:""}</select>
+            <label class="field">Author name<input id="identityName" autocomplete="off"></label>
+            <label class="field">Author email<input id="identityEmail" autocomplete="off"></label>
+            <button type="button" class="secondary-button" id="identitySave">Apply Git identity</button>
+            <small role="status" id="identityStatus">Changes apply separately from GitDesk settings.</small>
+          </section>
+          <section class="settings-panel" data-settings-panel="advanced">
+            <div class="settings-heading"><h3>Git diagnostics</h3><p>System configuration for this device</p></div>
+            <div class="settings-card"><strong>Git version</strong>${html(state.app.gitVersion)}</div>
+            <div class="settings-card"><strong>Git executable</strong><small id="gitExecutable"></small></div>
+            <div class="settings-card"><strong>SSH</strong><small id="agentStatus"></small></div>
+            <div class="settings-card"><strong>Global credential helper</strong><span id="helperInfo">Checking…</span></div>
+            <div class="settings-card"><strong>Platform</strong>${html(state.app.platform)}</div>
           </section>
           <section class="settings-panel" data-settings-panel="tools">
             <div class="settings-heading"><h3>External tools</h3><p>Configure commands used by Repository and file actions.</p></div>
@@ -3739,11 +4209,20 @@ const dialogs = {
             <div class="settings-card settings-field"><div class="settings-card-copy"><strong>GitHub Copilot CLI path</strong><small>Required for Draft with AI.</small></div><input name="copilotPath" value="${html(p.copilotPath || "")}" placeholder="/path/to/copilot" aria-label="GitHub Copilot CLI path" autocomplete="off" spellcheck="false"></div>
           </section>
         </div>
-      </form>`,
-      submit: "Save settings",
-      onSubmit: async (v) => {
+        <footer><button type="button" id="resetSettings" class="secondary-button">Discard changes</button>
+          <button class="primary-button" type="submit">Save settings</button></footer>
+      </form>`;
+    const form=$("#settingsForm");
+    $("#resetSettings").onclick=()=>dialogs.settings();
+    form.onsubmit = async event => {
+        event.preventDefault();
+        const v=Object.fromEntries(new FormData(form));
+        const save=$("button[type=submit]",form);
+        save.disabled=true;
         try {
           const preferences = {
+            defaultAccount:v.defaultAccount,
+            initialBranch:v.initialBranch.trim() || "main",
             theme: v.theme,
             diffMode: v.diffMode,
             editor: v.editor,
@@ -3751,18 +4230,12 @@ const dialogs = {
             copilotPath: v.copilotPath.trim(),
             wrapDiff: v.wrapDiff === "true",
             hideWhitespace: v.hideWhitespace === "true",
-            diffContext: Number(v.diffContext) || 3,
+            diffContext: Number(v.diffContext ?? 3),
             confirmDiscard: v.confirmDiscard === "true",
             confirmForcePush: v.confirmForcePush === "true",
             defaultPullRebase: v.defaultPullRebase === "true",
           };
           await api("/api/preferences", { method: "POST", body: preferences });
-          if (v.authUsername && v.authPassword) {
-            await api("/api/action", { method: "POST", body: {
-              name: "git-auth-save", url: v.authRemote || authRemote,
-              username: v.authUsername, password: v.authPassword,
-            }});
-          }
           state.app.preferences = preferences;
           state.diffContext = String(preferences.diffContext);
           applyTheme();
@@ -3774,32 +4247,43 @@ const dialogs = {
         } catch (e) {
           toast("Could not save settings", e.message, "error");
           return false;
+        } finally {
+          save.disabled=false;
         }
-      },
-    });
-    for (const button of $$("[data-settings-section]", $("#modalBody"))) {
+    };
+    const scope=$("#identityScope"), author=$("#identityName"), email=$("#identityEmail");
+    const status=$("#identityStatus"), apply=$("#identitySave"), helper=$("#helperInfo");
+    async function identity(save=false) {
+      scope.disabled=apply.disabled=author.disabled=email.disabled=true;
+      try {
+        const info=await api("/api/identity",{method:"POST",loading:false,body:{Path:scope.value,Save:save,Name:author.value,Email:email.value}});
+        author.value=info.name;
+        email.value=info.email;
+        helper.textContent=info.helper || "No global helper configured";
+        if(helper.isConnected){
+          $("#gitExecutable").textContent=info.binary;
+          $("#agentStatus").textContent=info.agent;
+        }
+        status.textContent=save?"Git identity updated.":scope.value?"Local overrides only. Blank fields inherit Git defaults.":"Applies to all repositories without local overrides.";
+      } catch(e) {status.textContent=e.message;helper.textContent="Unavailable";}
+      finally {scope.disabled=apply.disabled=author.disabled=email.disabled=false;}
+    }
+    scope.onchange=()=>identity();
+    apply.onclick=()=>identity(true);
+    identity();
+    for (const button of $$("[data-settings-section]", page)) {
       button.addEventListener("click", () => {
-        $$("[data-settings-section]", $("#modalBody")).forEach((item) =>
+        $$("[data-settings-section]", page).forEach((item) =>
           item.classList.toggle("active", item === button));
-        $$("[data-settings-panel]", $("#modalBody")).forEach((panel) =>
+        $$("[data-settings-panel]", page).forEach((panel) =>
           panel.classList.toggle("active", panel.dataset.settingsPanel === button.dataset.settingsSection));
-        $(".settings-panels", $("#modalBody"))?.scrollTo({ top: 0, behavior: "smooth" });
+        $(".settings-panels", page)?.scrollTo({ top: 0, behavior: "smooth" });
       });
     }
-    const authPassword = $('input[name="authPassword"]', $("#modalBody"));
-    const authToggle = $("[data-toggle-auth-password]", $("#modalBody"));
-    authToggle?.addEventListener("click", () => {
-      const visible = authPassword.type === "text";
-      authPassword.type = visible ? "password" : "text";
-      authToggle.setAttribute("aria-label", visible ? "Show token" : "Hide token");
-      authToggle.title = visible ? "Show token" : "Hide token";
-      authToggle.innerHTML = icon(visible ? "eye" : "eye-off");
-    });
     if (highlight) {
-      $('[data-settings-section="tools"]', $("#modalBody")).click();
-      const input = $(`input[name="${highlight}"]`, $("#modalBody"));
+      $('[data-settings-section="tools"]', page).click();
+      const input = $(`input[name="${highlight}"]`, page);
       input.closest(".settings-card").classList.add("highlight");
-      // Runs after showModal has placed its own initial focus.
       setTimeout(() => input.isConnected && input.focus(), 60);
     }
   },
@@ -3909,7 +4393,10 @@ const commands = {
       refreshState: false,
     }),
   "update-default": () => updateFromDefaultDialog(),
-  "manage-repositories": () => setRepositoryManagerVisible(true),
+  "manage-repositories": () => accountPage(false),
+  accounts: () => { closeModal(); accountPage(true); },
+  "switch-manager": () => accountPage(!state.accountsOpen),
+  "add-account": () => addAccount(),
   "close-repository-manager": () => {
     setRepositoryManagerVisible(false);
     $('[data-command="repository-picker"]').focus();
@@ -3929,6 +4416,7 @@ const commands = {
     else window.location.reload();
   },
   "open-repository": () => dialogs.openRepository(),
+  "open-github-create": () => perform("open-github-create", {}, "Opened GitHub", { refreshState: false }),
   "clone-repository": () => dialogs.cloneRepository(),
   "create-repository": () => dialogs.createRepository(),
   "new-branch": (event) => dialogs.newBranch(event?.currentTarget?.dataset.start || undefined),
@@ -4061,7 +4549,7 @@ const commands = {
   sync: async () => {
     const r = state.app.repository;
     if (!r.remotes.length)
-      return toast("Add a remote first", "Use Operations → Remotes.", "error");
+      return commands["new-remote"]();
     const action = syncActionForRepository(r);
     if (action === "publish-branch")
       return perform(
@@ -4183,13 +4671,15 @@ const commands = {
       submit: "Move worktree",
       onSubmit: (v) => perform("worktree-move", v, "Worktree moved"),
     }),
-  "new-remote": () =>
+  "new-remote": (_,draft={},selected="") => {
     showModal({
-      title: "Add a remote",
+      title: "Connect or publish",
       body: `<form class="form-grid">${field("remote", "Name", "origin", { required: true })}${field("url", "Remote URL", "", { required: true })}</form>`,
       submit: "Add remote",
-      onSubmit: (v) => perform("remote-add", v, "Remote added"),
-    }),
+      onSubmit: (v) => v.destination==="host" ? (confirmHosting(v),false) : perform("remote-add", v.Account ? {remote:v.remote,options:{account:v.Account,owner:v.Owner,repository:v.Repository}} : {remote:v.remote,url:v.url}, "Remote added"),
+    });
+    setupProfileForm("remote",draft,selected);
+  },
   "edit-remote": (e) =>
     showModal({
       title: "Edit remote URL",
@@ -4286,6 +4776,7 @@ function commandPalette() {
     ["open-repository", "Open repository"],
     ["clone-repository", "Clone repository"],
     ["manage-repositories", "Manage repositories"],
+    ["accounts", "Manage accounts"],
     ["create-repository", "Create repository"],
     ["refresh", "Refresh repository"],
     ["repository-lock", "Inspect repository lock"],
@@ -4317,6 +4808,7 @@ function commandPalette() {
     "open-repository",
     "clone-repository",
     "manage-repositories",
+    "accounts",
     "create-repository",
     "shortcut-help",
     "settings",

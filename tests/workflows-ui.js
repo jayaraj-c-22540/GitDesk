@@ -91,6 +91,21 @@ async function command(name) {
   await page.locator(`#commandItems [data-command="${name}"]`).click();
 }
 async function submit(values = {}) {
+  if (await page.locator("#settingsForm").isVisible()) {
+    assert.equal(await page.locator("#modalLayer").isVisible(), false);
+    await page.locator("#settingsForm").evaluate((form, values) => {
+      for (const [name, value] of Object.entries(values)) {
+        const control = form.elements[name];
+        if (typeof value === "boolean") control.checked = value;
+        else control.value = value;
+      }
+    }, values);
+    const saved = page.waitForResponse(response => response.url().endsWith("/api/preferences") && response.request().method() === "POST");
+    await page.locator('#settingsForm button[type="submit"]').click();
+    assert((await saved).ok());
+    await page.locator("#repositoryManagerBack").click();
+    return;
+  }
   for (const [name, value] of Object.entries(values)) {
     const input = page.locator(`#modalBody [name="${name}"]`);
     const tag = await input.evaluate((node) => node.tagName);
@@ -1015,7 +1030,7 @@ async function verifyInterfaceMotion() {
         animation.currentTime = 0;
         return middle > Math.min(start, end) && middle < Math.max(start, end);
       };
-      document.querySelector('.repository-actions [data-command="settings"]').click();
+      document.querySelector('#welcome [data-command="open-repository"]').click();
       const entrance = [sampleFade(backdrop), sampleFade(panel)];
       for (const animation of backdrop.getAnimations()) {
         animation.currentTime = animation.effect.getTiming().duration;
@@ -1029,12 +1044,12 @@ async function verifyInterfaceMotion() {
       exit: [!reduced, !reduced],
       hiddenImmediately: reduced,
       layerOpacity: "1",
-    }, "Settings should animate both panel and backdrop only when motion is enabled");
+    }, "Open repository should animate both panel and backdrop only when motion is enabled");
     await page.locator("#modalLayer").waitFor({ state: "hidden" });
   }
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const overlappingDialogs = await page.evaluate(() => {
-    const settings = document.querySelector('.repository-actions [data-command="settings"]');
+    const settings = document.querySelector('#welcome [data-command="open-repository"]');
     settings.click();
     document.querySelector('#modalFooter [data-command="close-modal"]').click();
     settings.click();
@@ -1043,20 +1058,20 @@ async function verifyInterfaceMotion() {
   assert.equal(overlappingDialogs, 1,
     "the old dialog should keep closing while its replacement opens");
   await page.waitForTimeout(200);
-  assert(await page.locator('#modalBody [name="theme"]').isVisible(), "old exit hid a newly opened modal");
+  assert(await page.locator('#openRepoPath').isVisible(), "old exit hid a newly opened modal");
   await page.keyboard.press("Escape");
   await page.route("**/api/preferences", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     await route.continue();
   });
   await command("settings");
-  await page.locator("#modalSubmit").click();
-  await page.keyboard.press("Escape");
+  await page.locator('#settingsForm button[type="submit"]').click();
+  await page.locator("#repositoryManagerBack").click();
   await command("settings");
   await page.waitForTimeout(400);
-  assert(await page.locator('#modalBody [name="theme"]').isVisible(), "an old submission closed the replacement dialog");
+  assert(await page.locator('#settingsForm [name="theme"]').isVisible(), "an old submission closed the replacement dialog");
   await page.unroute("**/api/preferences");
-  await page.keyboard.press("Escape");
+  await page.locator("#repositoryManagerBack").click();
   const hasEntrance = (button, panel) => page.evaluate(({ button, panel }) => {
     document.querySelector(button).click();
     return document.querySelector(panel).getAnimations().some((animation) =>

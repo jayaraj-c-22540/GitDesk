@@ -1777,6 +1777,37 @@ input[type="checkbox"] {
   background: var(--panel-inset);
   border-top: 1px solid var(--line);
 }
+.accounts-page .repository-manager-list-header,
+.accounts-page .repository-manager-actions button:not(#switchManager) { display:none }
+.account-intro, .account-heading, .account-row {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  justify-content:space-between;
+  padding:12px 16px;
+}
+.account-group {
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-radius:10px;
+  margin:10px 0;
+  overflow:hidden;
+}
+.account-heading {background:var(--panel-2)}
+.account-avatar {
+  display:grid;
+  place-items:center;
+  background:var(--accent-soft);
+  color:var(--accent);
+  width:34px;
+  height:34px;
+  border-radius:50%;
+}
+.account-row {border-top:1px solid var(--line)}
+.account-row button {text-align:left;background:transparent;color:var(--text)}
+.account-row select {max-width:45%}
+.account-group p {color:var(--muted);padding:0 16px}
+#profilePreview {overflow-wrap:anywhere}
 .settings-layout {
   min-height: 430px;
   display: grid;

@@ -58,9 +58,11 @@ type envelope struct {
 }
 
 type appState struct {
-	Version    string `json:"version"`
-	Platform   string `json:"platform"`
-	GitVersion string `json:"gitVersion"`
+	Accounts    []store.Account
+	Assignments map[string]string
+	Version     string `json:"version"`
+	Platform    string `json:"platform"`
+	GitVersion  string `json:"gitVersion"`
 
 	PinnedPaths []string              `json:"pinnedPaths,omitempty"`
 	Templates   []store.DraftTemplate `json:"draftTemplates,omitempty"`
@@ -154,6 +156,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 }
 
 func (a *App) routes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/accounts", a.accounts)
+	mux.HandleFunc("POST /api/accounts/github", a.github)
+	mux.HandleFunc("GET /api/accounts/hosts", a.accountHosts)
+	mux.HandleFunc("POST /api/identity", a.identity)
 	mux.HandleFunc("GET /{$}", a.index)
 	mux.HandleFunc("GET /compare", a.comparePage)
 	mux.HandleFunc("GET /assets/", a.asset)
@@ -266,13 +272,19 @@ func (a *App) runner() (gitx.Runner, error) {
 	if path == "" {
 		return gitx.Runner{}, errors.New("open a repository first")
 	}
-	return gitx.Runner{Dir: path}, nil
+	g := gitx.Runner{Dir: path}
+	if a.store != nil {
+		cfg := a.store.Get()
+		g = accountRunner(g, findAccount(cfg, cfg.Assignments[path]))
+	}
+	return g, nil
 }
 
 func (a *App) getState(w http.ResponseWriter, _ *http.Request) {
 	cfg := a.store.Get()
 	gitVersion, _ := gitx.Runner{}.Run("--version")
 	state := appState{Version: version.Version, Platform: runtime.GOOS + "/" + runtime.GOARCH, GitVersion: strings.TrimSpace(gitVersion), Recent: cfg.Recent, Preferences: cfg.Preferences, Templates: cfg.Templates}
+	state.Accounts, state.Assignments = cfg.Accounts, cfg.Assignments
 	if runner, err := a.runner(); err == nil {
 		if repo, err := runner.State(); err == nil {
 			state.Repository = &repo
@@ -368,12 +380,13 @@ func (a *App) openRepository(w http.ResponseWriter, r *http.Request) {
 }
 
 type createRequest struct {
-	Path        string `json:"path"`
-	Name        string `json:"name"`
-	Initial     string `json:"initialBranch"`
-	Readme      bool   `json:"readme"`
-	Gitignore   string `json:"gitignore"`
-	LicenseText string `json:"licenseText"`
+	Account, Owner string
+	Path           string `json:"path"`
+	Name           string `json:"name"`
+	Initial        string `json:"initialBranch"`
+	Readme         bool   `json:"readme"`
+	Gitignore      string `json:"gitignore"`
+	LicenseText    string `json:"licenseText"`
 }
 
 func (a *App) createRepository(w http.ResponseWriter, r *http.Request) {
@@ -387,6 +400,14 @@ func (a *App) createRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
+	var remote string
+	if req.Account != "" {
+		remote, err = address(findAccount(a.store.Get(), req.Account), req.Owner, name)
+		if err != nil {
+			writeError(w, 400, err.Error(), "ACCOUNT")
+			return
+		}
+	}
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
 		writeError(w, 400, "invalid repository name", "NAME")
 		return
@@ -416,6 +437,16 @@ func (a *App) createRepository(w http.ResponseWriter, r *http.Request) {
 		writeGitError(w, err)
 		return
 	}
+	if remote != "" {
+		if _, err = runner.Run("remote", "add", "origin", remote); err != nil {
+			writeGitError(w, err)
+			return
+		}
+		if err = a.assign(target, req.Account); err != nil {
+			writeGitError(w, err)
+			return
+		}
+	}
 	if req.Readme {
 		_ = os.WriteFile(filepath.Join(target, "README.md"), []byte("# "+name+"\n"), 0o644)
 	}
@@ -433,15 +464,26 @@ func (a *App) createRepository(w http.ResponseWriter, r *http.Request) {
 }
 
 type cloneRequest struct {
-	URL, Path, Branch string
-	Depth             int
-	RecurseSubmodules bool
+	Account, Owner, Repository string
+	URL, Path, Branch          string
+	Depth                      int
+	RecurseSubmodules          bool
 }
 
 func (a *App) cloneRepository(w http.ResponseWriter, r *http.Request) {
 	var req cloneRequest
 	if !decode(w, r, &req) {
 		return
+	}
+	var profile store.Account
+	if req.Account != "" {
+		profile = findAccount(a.store.Get(), req.Account)
+		remote, e := address(profile, req.Owner, req.Repository)
+		if e != nil {
+			writeError(w, 400, e.Error(), "ACCOUNT")
+			return
+		}
+		req.URL = remote
 	}
 	if strings.TrimSpace(req.URL) == "" || strings.TrimSpace(req.Path) == "" {
 		writeError(w, 400, "URL and destination path are required", "REQUIRED")
@@ -475,7 +517,7 @@ func (a *App) cloneRepository(w http.ResponseWriter, r *http.Request) {
 	args = append(args, "--", req.URL, target)
 	progress, finishProgress := a.trackProgress(r.Header.Get("X-GitDesk-Progress"))
 	defer finishProgress()
-	if _, err := (gitx.Runner{Dir: parent, Progress: progress}).Run(args...); err != nil {
+	if _, err := accountRunner(gitx.Runner{Dir: parent, Progress: progress}, profile).Run(args...); err != nil {
 		writeGitError(w, err)
 		return
 	}
@@ -483,6 +525,12 @@ func (a *App) cloneRepository(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, 500, err.Error(), "CLONE")
 		return
+	}
+	if req.Account != "" {
+		if err = a.assign(root, req.Account); err != nil {
+			writeGitError(w, err)
+			return
+		}
 	}
 	a.mu.Lock()
 	a.repo = root
@@ -875,7 +923,7 @@ func actionUsesIndex(name string) bool {
 		"discard-all", "stage-all", "unstage-all", "apply-patch", "pull", "update-from-default",
 		"branch-create", "branch-switch", "checkout-commit", "merge", "rebase", "operation-continue", "operation-abort",
 		"stash-save", "branch-stash-save", "stash-apply", "stash-pop", "stash-restore", "stash-merge", "branch-stash-merge", "stash-drop", "branch-stash-restore", "branch-stash-discard", "undo-commit", "amend-message", "revert-commit", "cherry-pick",
-		"reset", "squash-last", "reorder-commits", "submodule-update", "lfs-pull":
+		"initial-readme", "reset", "squash-last", "reorder-commits", "submodule-update", "lfs-pull":
 		return true
 	default:
 		return false
@@ -1038,8 +1086,6 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 			}
 		}
 		return out, nil
-	case "git-auth-save":
-		return a.saveGitCredential(g, q)
 	case "pull":
 		args := []string{"pull"}
 		if q.Mode == "rebase" {
@@ -1146,6 +1192,30 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 			flag = "-D"
 		}
 		return g.Run("branch", flag, q.Ref)
+	case "initial-readme":
+		current, err := g.WorkingTreeState()
+		if err != nil {
+			return "", err
+		}
+		if q.Path != g.Dir || current.Branch != q.Ref || current.Head != "(initial)" || len(current.Files) != 0 {
+			return "", errors.New("repository changed, review Changes before committing")
+		}
+		if _, err := g.Run("var", "GIT_AUTHOR_IDENT"); err != nil {
+			return "", err
+		}
+		f, err := os.OpenFile(filepath.Join(g.Dir, "README.md"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if err != nil {
+			return "", err
+		}
+		_, err = fmt.Fprintln(f, "# "+filepath.Base(g.Dir))
+		closeErr := f.Close()
+		if err != nil || closeErr != nil {
+			return "", errors.Join(err, closeErr)
+		}
+		if _, err := g.Run("add", "--", "README.md"); err != nil {
+			return "", err
+		}
+		return g.Run("commit", "--only", "-m", "Initial commit", "--", "README.md")
 	case "branch-publish":
 		if e := refOK(); e != nil {
 			return "", e
@@ -1348,13 +1418,25 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 		}
 		return g.Run("push", remote, "refs/tags/"+q.Ref)
 	case "remote-add":
+		id := q.Options["account"]
+		if id != "" {
+			remote, err := address(findAccount(a.store.Get(), id), q.Options["owner"], q.Options["repository"])
+			if err != nil {
+				return "", err
+			}
+			q.URL = remote
+		}
 		if e := gitx.ValidateRemote(q.Remote); e != nil {
 			return "", e
 		}
 		if q.URL == "" {
 			return "", errors.New("remote URL is required")
 		}
-		return g.Run("remote", "add", q.Remote, q.URL)
+		output, err := g.Run("remote", "add", q.Remote, q.URL)
+		if err == nil && id != "" {
+			err = a.assign(g.Dir, id)
+		}
+		return output, err
 	case "remote-set-url":
 		if e := gitx.ValidateRemote(q.Remote); e != nil {
 			return "", e
@@ -1572,6 +1654,8 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 			return "", err
 		}
 		return a.openPath(filepath.Dir(filepath.Join(g.Dir, filepath.Clean(q.Path))), "file manager")
+	case "open-github-create":
+		return a.openURL("https://github.com/new")
 	case "open-remote":
 		state, err := g.State()
 		if err != nil {
@@ -1861,12 +1945,32 @@ func writeGitError(w http.ResponseWriter, err error) {
 	code := "GIT"
 	var gitErr *gitx.Error
 	if errors.As(err, &gitErr) {
+		if len(gitErr.Args) > 0 {
+			switch gitErr.Args[0] {
+			case "pull", "push", "fetch", "clone":
+				msg := strings.ToLower(gitErr.Stderr)
+				if gitErr.Args[0] == "push" && (strings.Contains(msg, "repository not found") ||
+					strings.Contains(msg, "returned error: 404") ||
+					(strings.Contains(msg, "fatal: repository '") && strings.Contains(msg, "' not found"))) {
+					writeError(w, 409, "The destination repository is missing or inaccessible.", "GIT_PUSH_REPOSITORY_UNAVAILABLE")
+					return
+				}
+				if strings.Contains(msg, "authentication failed") || strings.Contains(msg, "permission denied (publickey") || strings.Contains(msg, "terminal prompts disabled") {
+					writeError(w, 409, "Check your Git account and repository access.", "GIT_REMOTE_AUTH")
+					return
+				}
+			}
+		}
 		if gitErr.Code == 128 {
 			status = 409
 		}
 		if isNonFastForwardPushError(gitErr) {
 			status = http.StatusConflict
 			code = "GIT_PUSH_REJECTED_NON_FAST_FORWARD"
+		}
+		if isMissingPushSourceError(gitErr) {
+			status = http.StatusConflict
+			code = "GIT_PUSH_NO_SOURCE"
 		}
 		if tags, remote, ok := fetchTagConflicts(gitErr); ok {
 			writeErrorDetails(w, http.StatusConflict,
@@ -1913,31 +2017,6 @@ func classifyFetchError(err *gitx.Error) (string, string) {
 	default:
 		return "GIT_FETCH_FAILED", "Git could not complete the fetch. Review the repository state and try again."
 	}
-}
-
-func (a *App) saveGitCredential(g gitx.Runner, q actionRequest) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(q.URL))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", errors.New("GitDesk can save credentials only for an HTTP(S) remote")
-	}
-	if strings.TrimSpace(q.Username) == "" || q.Password == "" ||
-		strings.ContainsAny(q.Username, "\r\n") || strings.ContainsAny(q.Password, "\r\n") {
-		return "", errors.New("username and token/password are required")
-	}
-	credential := fmt.Sprintf("protocol=%s\nhost=%s\n", u.Scheme, u.Host)
-	if u.Path != "" && u.Path != "/" {
-		credential += "path=" + strings.TrimPrefix(u.Path, "/") + "\n"
-	}
-	credential += "username=" + q.Username + "\npassword=" + q.Password + "\n\n"
-	if _, err := g.RunInput([]byte(credential), "credential", "approve"); err != nil {
-		return "", errors.New("Git could not save the credential using the configured credential helper")
-	}
-	// Verify immediately, then remove the credential again if the remote rejects it.
-	if _, err := g.Run("ls-remote", q.URL); err != nil {
-		_, _ = g.RunInput([]byte(credential), "credential", "reject")
-		return "", fmt.Errorf("credential was not accepted by the remote: %w", err)
-	}
-	return "Credential saved and remote connection verified", nil
 }
 
 func fetchTagConflicts(err *gitx.Error) ([]string, string, bool) {
@@ -2004,6 +2083,14 @@ func isNonFastForwardPushError(err *gitx.Error) bool {
 	return strings.Contains(message, "non-fast-forward") ||
 		strings.Contains(message, "fetch first") ||
 		strings.Contains(message, "tip of your current branch is behind")
+}
+
+func isMissingPushSourceError(err *gitx.Error) bool {
+	if err == nil || len(err.Args) == 0 || err.Args[0] != "push" {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Stderr), "src refspec") &&
+		strings.Contains(strings.ToLower(err.Stderr), "does not match any")
 }
 
 func sortedKeys(m map[string]string) []string {

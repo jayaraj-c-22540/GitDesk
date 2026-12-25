@@ -28,6 +28,10 @@
         </nav>
         <div class="window-title sr-only" id="windowTitle" aria-hidden="true">No repository selected</div>
         <div class="header-actions">
+          <nav class="workspace-links" aria-label="Management">
+            <button class="header-link" data-command="manage-repositories"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-repository"></use></svg>Repositories</button>
+            <button class="header-link" data-command="accounts"><span id="accountAvatar" class="account-avatar" aria-hidden="true">+</span>Accounts</button>
+          </nav>
           <button
             class="header-link hidden"
             id="openRemoteButton"
@@ -170,6 +174,10 @@
                 Create repository
               </button>
             </div>
+            <div class="account-links">
+              <button class="secondary-button" data-command="manage-repositories">Repositories</button>
+              <button class="secondary-button" data-command="accounts">Accounts</button>
+            </div>
             <div class="recent-block hidden" id="recentBlock">
               <h2>Recent repositories</h2>
               <div id="recentList" class="recent-list"></div>
@@ -178,19 +186,27 @@
         </section>
 
         <section class="repository-manager hidden" id="repositoryManager" aria-labelledby="repositoryManagerTitle">
-          <div class="repository-manager-inner">
+          <aside class="manager-nav">
             <button type="button" class="secondary-button" id="repositoryManagerBack" data-command="close-repository-manager">
               <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-chevron-left"></use></svg>
               <span id="repositoryManagerBackLabel">Back to workspace</span>
             </button>
+            <button data-command="manage-repositories">Repositories</button>
+            <button data-command="accounts">Accounts</button>
+            <button data-command="settings">Settings</button>
+          </aside>
+          <div class="repository-manager-inner">
             <h1 id="repositoryManagerTitle" tabindex="-1">Manage repositories</h1>
+            <div id="settingsPage"></div>
             <div class="repository-manager-actions">
               <button type="button" class="primary-button" data-command="open-repository">Open repository</button>
               <button type="button" class="secondary-button" data-command="clone-repository">Clone repository</button>
               <button type="button" class="secondary-button" data-command="create-repository">Create repository</button>
             </div>
             <div class="repository-manager-list-header">
-              <h2>Recent repositories</h2>
+              <select class="settings-select" id="repoScope" aria-label="Repository group"><option value="">All repositories</option><option value="favorite">Favorites</option><option value="local">Local only</option></select>
+              <select class="settings-select" id="repoOrder" aria-label="Sort repositories"><option value="">Recently opened</option><option value="name">Name</option><option value="status">Status</option></select>
+              <select class="settings-select" id="accountFilter" aria-label="Filter by account"><option value="">All accounts</option></select>
               <div class="file-search">
                 <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#icon-search"></use></svg>
                 <input type="search" id="repositoryManagerFilter" aria-label="Search repositories" placeholder="Search by name or path" autocomplete="off" />
