@@ -761,6 +761,8 @@ type actionRequest struct {
 	Message    string            `json:"message"`
 	Mode       string            `json:"mode"`
 	URL        string            `json:"url"`
+	Username   string            `json:"username"`
+	Password   string            `json:"password"`
 	Path       string            `json:"path"`
 	Patch      string            `json:"patch"`
 	Refs       []string          `json:"refs"`
@@ -1008,6 +1010,36 @@ func (a *App) perform(g gitx.Runner, q actionRequest) (string, error) {
 			return "", e
 		}
 		return g.Run("fetch", q.Remote, "--prune", "--tags")
+	case "fetch-replace-tags":
+		if q.Remote == "" {
+			return "", errors.New("a remote is required to replace conflicting tags")
+		}
+		if e := gitx.ValidateRemote(q.Remote); e != nil {
+			return "", e
+		}
+		if len(q.Refs) == 0 {
+			return "", errors.New("no conflicting tags were selected")
+		}
+		// Fetch normal refs first, then force-update only the tags the user
+		// explicitly approved. Never use fetch --force, which could rewrite
+		// remote-tracking branches as a side effect.
+		out, err := g.Run("fetch", q.Remote, "--prune", "--no-tags")
+		if err != nil {
+			return out, err
+		}
+		for _, tag := range q.Refs {
+			if !validTagName(tag) {
+				return "", fmt.Errorf("invalid tag name %q", tag)
+			}
+			result, fetchErr := g.Run("fetch", q.Remote, "+refs/tags/"+tag+":refs/tags/"+tag)
+			out += result
+			if fetchErr != nil {
+				return out, fetchErr
+			}
+		}
+		return out, nil
+	case "git-auth-save":
+		return a.saveGitCredential(g, q)
 	case "pull":
 		args := []string{"pull"}
 		if q.Mode == "rebase" {
@@ -1836,8 +1868,129 @@ func writeGitError(w http.ResponseWriter, err error) {
 			status = http.StatusConflict
 			code = "GIT_PUSH_REJECTED_NON_FAST_FORWARD"
 		}
+		if tags, remote, ok := fetchTagConflicts(gitErr); ok {
+			writeErrorDetails(w, http.StatusConflict,
+				"The remote contains tags that differ from your local tags.",
+				"GIT_FETCH_TAG_CONFLICT", map[string]any{"remote": remote, "tags": tags})
+			return
+		}
+		if code, message := classifyFetchError(gitErr); code != "" {
+			writeError(w, http.StatusConflict, message, code)
+			return
+		}
 	}
 	writeError(w, status, err.Error(), code)
+}
+
+func classifyFetchError(err *gitx.Error) (string, string) {
+	if err == nil || len(err.Args) == 0 || err.Args[0] != "fetch" {
+		return "", ""
+	}
+	message := strings.ToLower(err.Stderr)
+	switch {
+	case strings.Contains(message, "authentication failed"),
+		strings.Contains(message, "could not read username"),
+		strings.Contains(message, "terminal prompts disabled"),
+		strings.Contains(message, "invalid username or password"),
+		strings.Contains(message, "http 401"), strings.Contains(message, "http 403"):
+		return "GIT_FETCH_AUTH", "Fetch needs authentication. Check the remote credentials or credential helper, then try again."
+	case strings.Contains(message, "repository not found"),
+		strings.Contains(message, "does not appear to be a git repository"),
+		strings.Contains(message, "no such remote"),
+		strings.Contains(message, "returned error: 404"),
+		strings.Contains(message, "could not read from remote repository"):
+		return "GIT_FETCH_REMOTE", "The configured fetch remote could not be found. Check the repository URL and remote name."
+	case strings.Contains(message, "could not resolve host"),
+		strings.Contains(message, "failed to connect"),
+		strings.Contains(message, "connection timed out"),
+		strings.Contains(message, "network is unreachable"),
+		strings.Contains(message, "connection reset"):
+		return "GIT_FETCH_NETWORK", "Git could not reach the remote. Check your network connection and try again."
+	case strings.Contains(message, "cannot lock ref"),
+		strings.Contains(message, "unable to update local ref"),
+		strings.Contains(message, "cannot update the ref"):
+		return "GIT_FETCH_REF_LOCK", "Git could not update a local reference. Refresh the repository and retry; another Git process or a stale ref may be blocking it."
+	default:
+		return "GIT_FETCH_FAILED", "Git could not complete the fetch. Review the repository state and try again."
+	}
+}
+
+func (a *App) saveGitCredential(g gitx.Runner, q actionRequest) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(q.URL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", errors.New("GitDesk can save credentials only for an HTTP(S) remote")
+	}
+	if strings.TrimSpace(q.Username) == "" || q.Password == "" ||
+		strings.ContainsAny(q.Username, "\r\n") || strings.ContainsAny(q.Password, "\r\n") {
+		return "", errors.New("username and token/password are required")
+	}
+	credential := fmt.Sprintf("protocol=%s\nhost=%s\n", u.Scheme, u.Host)
+	if u.Path != "" && u.Path != "/" {
+		credential += "path=" + strings.TrimPrefix(u.Path, "/") + "\n"
+	}
+	credential += "username=" + q.Username + "\npassword=" + q.Password + "\n\n"
+	if _, err := g.RunInput([]byte(credential), "credential", "approve"); err != nil {
+		return "", errors.New("Git could not save the credential using the configured credential helper")
+	}
+	// Verify immediately, then remove the credential again if the remote rejects it.
+	if _, err := g.Run("ls-remote", q.URL); err != nil {
+		_, _ = g.RunInput([]byte(credential), "credential", "reject")
+		return "", fmt.Errorf("credential was not accepted by the remote: %w", err)
+	}
+	return "Credential saved and remote connection verified", nil
+}
+
+func fetchTagConflicts(err *gitx.Error) ([]string, string, bool) {
+	if err == nil || len(err.Args) == 0 || err.Args[0] != "fetch" {
+		return nil, "", false
+	}
+	message := strings.ToLower(err.Stderr)
+	if !strings.Contains(message, "would clobber existing tag") {
+		return nil, "", false
+	}
+	remote := ""
+	for _, arg := range err.Args[1:] {
+		if arg != "--progress" && !strings.HasPrefix(arg, "-") {
+			remote = arg
+			break
+		}
+	}
+	if remote == "" {
+		remote = "origin"
+	}
+	var tags []string
+	for _, line := range strings.Split(err.Stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.Contains(line, "would clobber existing tag") {
+			continue
+		}
+		// Typical Git output: ! [rejected] TAG -> TAG (would clobber existing tag)
+		if start := strings.Index(line, "] "); start >= 0 {
+			value := strings.TrimSpace(line[start+2:])
+			if arrow := strings.Index(value, " -> "); arrow >= 0 {
+				value = strings.TrimSpace(value[:arrow])
+			}
+			if value != "" && !containsString(tags, value) {
+				tags = append(tags, value)
+			}
+		}
+	}
+	return tags, remote, len(tags) > 0
+}
+
+func containsString(items []string, value string) bool {
+	for _, item := range items {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+func validTagName(tag string) bool {
+	return tag != "" && !strings.HasPrefix(tag, "-") &&
+		!strings.ContainsAny(tag, "\x00\r\n \t") &&
+		!strings.Contains(tag, "..") && !strings.Contains(tag, "@{")
 }
 
 func isNonFastForwardPushError(err *gitx.Error) bool {

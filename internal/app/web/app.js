@@ -328,7 +328,7 @@ async function api(path, options = {}) {
 }
 
 const syncProgressActions = new Set([
-  "fetch", "pull", "push", "branch-publish", "resolve-divergence", "update-from-default",
+  "fetch", "fetch-replace-tags", "pull", "push", "branch-publish", "resolve-divergence", "update-from-default",
 ]);
 
 // Git reports progress per phase. Reserve the final percent for a successful exit.
@@ -771,7 +771,57 @@ async function handleGitOperationError(error, retry) {
     toast("GitDesk is busy", error.message, "error");
     return true;
   }
+  if (error.code === "GIT_FETCH_TAG_CONFLICT") {
+    showFetchTagConflictDialog(error);
+    return true;
+  }
+  if (error.code === "GIT_FETCH_AUTH" || error.code === "GIT_FETCH_REMOTE" ||
+      error.code === "GIT_FETCH_NETWORK" || error.code === "GIT_FETCH_REF_LOCK" ||
+      error.code === "GIT_FETCH_FAILED") {
+    showFetchRecoveryDialog(error, retry);
+    return true;
+  }
   return false;
+}
+
+function showFetchRecoveryDialog(error, retry) {
+  const copy = {
+    GIT_FETCH_AUTH: ["Authentication is required", "GitDesk could not authenticate with the remote. Update your credential helper or remote credentials, then retry."],
+    GIT_FETCH_REMOTE: ["Remote is unavailable", "GitDesk could not find the configured remote repository. Verify the remote URL and access permissions."],
+    GIT_FETCH_NETWORK: ["Remote could not be reached", "GitDesk could not connect to the remote. Check your network or VPN connection, then retry."],
+    GIT_FETCH_REF_LOCK: ["A local ref is blocked", "Git could not update a local reference. Close other Git clients, refresh the repository, and retry."],
+    GIT_FETCH_FAILED: ["Fetch could not complete", "Git could not complete this fetch. Refresh the repository and retry. If it keeps failing, inspect the remote configuration."],
+  }[error.code] || ["Fetch could not complete", error.message];
+  showModal({
+    eyebrow: "FETCH RECOVERY",
+    title: copy[0],
+    body: `<p>${html(copy[1])}</p><div class="notice">No working-tree changes were made by this failed fetch.</div>`,
+    submit: "Retry fetch",
+    onSubmit: async () => retry ? retry() : false,
+  });
+}
+
+function showFetchTagConflictDialog(error) {
+  const details = error.details || {};
+  const remote = details.remote || state.app?.repository?.remoteName || "origin";
+  const tags = Array.isArray(details.tags) ? details.tags : [];
+  if (!tags.length) {
+    toast("Fetch stopped", "A local tag differs from the remote tag. Refresh the repository and try again.", "error");
+    return;
+  }
+  showModal({
+    eyebrow: "FETCH RECOVERY",
+    title: "Remote tags have changed",
+    wide: true,
+    body: `<p>Git stopped because these local tags point to different commits than the remote. Tags are normally protected from being overwritten.</p>
+      <div class="notice warning"><strong>${html(tags.length === 1 ? "One tag will be replaced." : `${tags.length} tags will be replaced.`)}</strong> The working tree and branches are not changed by this action.</div>
+      <ul class="stash-issue-files" aria-label="Tags to replace">${tags.map((tag) => `<li><code>${html(tag)}</code></li>`).join("")}</ul>
+      <p class="muted">Replace only these tags from <code>${html(remote)}</code> and complete the fetch?</p>`,
+    submit: "Replace tags and fetch",
+    onSubmit: async () => {
+      return perform("fetch-replace-tags", { remote, refs: tags }, "Fetch completed");
+    },
+  });
 }
 
 async function mergeWorkingTreeStatus(status, preserveSelection = true) {
@@ -2933,7 +2983,7 @@ async function perform(
   }
   setBusy(true, success.replace(/ completed$/, "…"));
   try {
-    const request = ["fetch", "pull", "push", "branch-publish", "tag-push", "update-from-default", "resolve-divergence"].includes(name)
+    const request = ["fetch", "fetch-replace-tags", "pull", "push", "branch-publish", "tag-push", "update-from-default", "resolve-divergence"].includes(name)
       ? remoteOperation : api;
     const data = await request("/api/action", {
       method: "POST",
@@ -3632,6 +3682,7 @@ const dialogs = {
   },
   settings(highlight = "") {
     const p = state.app.preferences;
+    const authRemote = state.app.repository?.remoteUrl || "";
     showModal({
       title: "Settings",
       wide: true,
@@ -3640,6 +3691,7 @@ const dialogs = {
           <button type="button" class="settings-nav-item active" data-settings-section="appearance">${icon("settings")}<span><strong>Appearance</strong><small>Theme and surface</small></span></button>
           <button type="button" class="settings-nav-item" data-settings-section="diff">${icon("panel-left-close")}<span><strong>Diff</strong><small>Layout and review</small></span></button>
           <button type="button" class="settings-nav-item" data-settings-section="git">${icon("git-branch")}<span><strong>Git behavior</strong><small>Pull and confirmations</small></span></button>
+          <button type="button" class="settings-nav-item" data-settings-section="auth">${icon("settings")}<span><strong>Git authentication</strong><small>Remote credentials</small></span></button>
           <button type="button" class="settings-nav-item" data-settings-section="tools">${icon("terminal")}<span><strong>External tools</strong><small>Editor, terminal, Copilot</small></span></button>
         </aside>
         <div class="settings-panels">
@@ -3672,6 +3724,14 @@ const dialogs = {
             <label class="settings-card settings-toggle"><span class="settings-card-copy"><strong>Confirm discarded changes</strong><small>Ask before restoring or deleting local edits.</small></span><input type="checkbox" name="confirmDiscard" value="true" ${p.confirmDiscard ? "checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
             <label class="settings-card settings-toggle"><span class="settings-card-copy"><strong>Confirm force pushes</strong><small>Require review before replacing remote history.</small></span><input type="checkbox" name="confirmForcePush" value="true" ${p.confirmForcePush ? "checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
           </section>
+          <section class="settings-panel" data-settings-panel="auth">
+            <div class="settings-heading"><h3>Git authentication</h3><p>Save HTTPS credentials through Git’s configured credential helper. GitDesk never stores the token in the repository or remote URL.</p></div>
+            <div class="auth-setup-card"><div class="auth-setup-icon">${icon("repository")}</div><div><strong>Connect this repository</strong><small>Credentials are saved by Git’s credential helper and used for fetch, pull, and push.</small></div><span class="auth-protocol-badge">HTTPS</span></div>
+            <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Remote URL</strong><small>Credentials are scoped to this remote host.</small></div><input name="authRemote" value="${html(authRemote)}" placeholder="https://example.com/team/repository.git" autocomplete="url" spellcheck="false"></div>
+            <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Username</strong><small>Use the username required by your Git provider.</small></div><input name="authUsername" autocomplete="username"></div>
+            <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Token or password</strong><small>For most providers, use a personal access token. It is passed to Git only for verification.</small></div><div class="auth-secret-field"><input name="authPassword" type="password" autocomplete="new-password"><button type="button" class="icon-button" data-toggle-auth-password aria-label="Show token" title="Show token">${icon("eye")}</button></div></div>
+            <div class="notice">GitDesk uses your operating system’s Git credential helper. If no helper is configured, ask Git to use Keychain, libsecret, or Git Credential Manager before saving credentials. SSH remotes use your configured SSH agent/key and do not use this form.</div>
+          </section>
           <section class="settings-panel" data-settings-panel="tools">
             <div class="settings-heading"><h3>External tools</h3><p>Configure commands used by Repository and file actions.</p></div>
             <div class="settings-card settings-field"><div class="settings-card-copy"><strong>Editor command</strong><small>Launch this command for Open in editor.</small></div><input name="editor" value="${html(p.editor || "")}" placeholder="code" autocomplete="off"></div>
@@ -3697,6 +3757,12 @@ const dialogs = {
             defaultPullRebase: v.defaultPullRebase === "true",
           };
           await api("/api/preferences", { method: "POST", body: preferences });
+          if (v.authUsername && v.authPassword) {
+            await api("/api/action", { method: "POST", body: {
+              name: "git-auth-save", url: v.authRemote || authRemote,
+              username: v.authUsername, password: v.authPassword,
+            }});
+          }
           state.app.preferences = preferences;
           state.diffContext = String(preferences.diffContext);
           applyTheme();
@@ -3720,6 +3786,15 @@ const dialogs = {
         $(".settings-panels", $("#modalBody"))?.scrollTo({ top: 0, behavior: "smooth" });
       });
     }
+    const authPassword = $('input[name="authPassword"]', $("#modalBody"));
+    const authToggle = $("[data-toggle-auth-password]", $("#modalBody"));
+    authToggle?.addEventListener("click", () => {
+      const visible = authPassword.type === "text";
+      authPassword.type = visible ? "password" : "text";
+      authToggle.setAttribute("aria-label", visible ? "Show token" : "Hide token");
+      authToggle.title = visible ? "Show token" : "Hide token";
+      authToggle.innerHTML = icon(visible ? "eye" : "eye-off");
+    });
     if (highlight) {
       $('[data-settings-section="tools"]', $("#modalBody")).click();
       const input = $(`input[name="${highlight}"]`, $("#modalBody"));
