@@ -140,7 +140,7 @@
   }
 
   function overlayTransform(panel) {
-    if (panel.classList.contains("drawer")) return [24, 0, 1, 0.8];
+    if (panel.classList.contains("drawer")) return [Math.min(panel.offsetWidth * 0.24, 144), 0, 1, 0.86];
     if (panel.classList.contains("modal")) return [0, 12, 0.97, 0.7];
     return [0, -4, 0.98, 0.82];
   }
@@ -164,13 +164,14 @@
     const panel = node.querySelector(".modal, .drawer") || node;
     const backdrop = node.querySelector(".modal-backdrop, .drawer-backdrop");
     const hidden = node.classList.contains("hidden");
-    const from = hidden || fresh ? overlayTransform(panel) : currentOverlayTransform(panel);
+    const current = hidden || fresh ? null : currentOverlayTransform(panel);
     const backdropOpacity = backdrop && !hidden ? Number(getComputedStyle(backdrop).opacity) : 0;
     node.classList.remove("hidden", "motion-closing");
     node.setAttribute("aria-hidden", "false");
     node.inert = false;
     if (backdrop) run(backdrop, [{ opacity: backdropOpacity }, { opacity: 1 }], undefined, 240);
-    moveOverlay(panel, from, [0, 0, 1, 1], undefined, panel === node ? 220 : 340);
+    const duration = panel.classList.contains("drawer") ? 380 : panel === node ? 220 : 340;
+    moveOverlay(panel, current ?? overlayTransform(panel), [0, 0, 1, 1], undefined, duration);
   }
 
   function closeOverlay(node, duration, cleanup = () => {}) {
@@ -178,6 +179,7 @@
     const panel = node.querySelector(".modal, .drawer") || node;
     const backdrop = node.querySelector(".modal-backdrop, .drawer-backdrop");
     const from = currentOverlayTransform(panel);
+    const backdropOpacity = backdrop ? Number(getComputedStyle(backdrop).opacity) : 0;
     node.inert = true;
     node.setAttribute("aria-hidden", "true");
     node.classList.add("motion-closing");
@@ -189,7 +191,7 @@
     const to = overlayTransform(panel);
     to[3] = 0;
     if (backdrop) {
-      run(backdrop, [{ opacity: Number(getComputedStyle(backdrop).opacity) }, { opacity: 0 }],
+      run(backdrop, [{ opacity: backdropOpacity }, { opacity: 0 }],
         undefined, duration, "ease-in-out");
     }
     moveOverlay(panel, from, to, finish, duration);

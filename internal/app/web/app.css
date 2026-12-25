@@ -761,13 +761,13 @@ input[type="checkbox"] {
 }
 .commit-draft-dialog {
   display: grid;
-  gap: 18px;
+  gap: 16px;
 }
 .commit-draft-overview {
   display: flex;
   gap: 12px;
   align-items: flex-start;
-  padding: 14px;
+  padding: 15px 16px;
   background: linear-gradient(135deg, var(--accent-soft), var(--panel-inset));
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
   border-radius: 10px;
@@ -792,12 +792,12 @@ input[type="checkbox"] {
 .commit-draft-overview p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .commit-draft-template {
   display: grid;
-  gap: 9px;
+  gap: 10px;
   margin: 0 0 16px;
   padding: 0;
   border: 0;
@@ -805,7 +805,7 @@ input[type="checkbox"] {
 .commit-draft-template legend {
   margin-bottom: 9px;
   color: var(--text);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 .commit-draft-template-options {
@@ -830,7 +830,7 @@ input[type="checkbox"] {
   background: var(--panel-inset);
   border: 1px solid var(--line);
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -852,7 +852,7 @@ input[type="checkbox"] {
   justify-content: space-between;
   gap: 12px;
   color: var(--subtle);
-  font-size: 10px;
+  font-size: 11px;
 }
 .commit-draft-template-about small {
   min-width: 0;
@@ -872,7 +872,7 @@ input[type="checkbox"] {
   color: var(--accent);
   background: none;
   border: 0;
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 .commit-draft-template-editor {
@@ -898,9 +898,11 @@ input[type="checkbox"] {
   font-weight: 500;
 }
 .commit-draft-notes textarea {
-  min-height: 96px;
+  min-height: 116px;
   resize: vertical;
 }
+.commit-draft-notes label { font-size: 13px; }
+.commit-draft-dialog .field textarea { font-size: 13px; line-height: 1.5; }
 .commit-draft-live {
   max-height: 220px;
   overflow: auto;
@@ -918,7 +920,7 @@ input[type="checkbox"] {
   align-items: center;
   gap: 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .commit-draft-footnote-dot {
   width: 6px;
@@ -928,7 +930,7 @@ input[type="checkbox"] {
   border-radius: 50%;
 }
 .modal:has(.commit-draft-dialog) {
-  width: min(520px, 100%);
+  width: min(600px, 100%);
 }
 .modal:has(.commit-draft-dialog) .modal-body {
   padding: 20px;
@@ -1599,6 +1601,69 @@ input[type="checkbox"] {
   border-radius: 6px;
   box-shadow: var(--shadow);
 }
+
+.command-palette-backdrop,
+.modal-backdrop,
+.drawer-backdrop {
+  background: rgba(8, 11, 18, 0.55);
+}
+
+.command-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#popover.command-palette:not(.hidden, .motion-closing) ~ .command-palette-backdrop {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .command-palette-backdrop { transition: opacity 200ms ease-out; }
+}
+
+.popover.command-palette {
+  min-width: 0;
+  max-width: calc(100vw - 16px);
+  max-height: min(72vh, 620px);
+  padding: 9px;
+  background: var(--panel);
+  border-color: var(--line);
+  border-radius: 10px;
+  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.035);
+}
+
+.command-palette .popover-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 3px 3px 9px;
+  background: var(--panel);
+}
+
+.command-palette .popover-search input {
+  min-height: 42px;
+  padding-inline: 13px;
+  background: var(--panel-inset);
+  border-color: var(--line);
+  border-radius: 7px;
+  font-size: 14px;
+}
+
+.command-palette .popover-item {
+  min-height: 36px;
+  padding-inline: 11px;
+  border-radius: 6px;
+}
+
+.command-palette .popover-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
 .popover-search {
   padding: 4px;
 }
@@ -1668,9 +1733,11 @@ input[type="checkbox"] {
 .modal-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(5, 7, 10, 0.72);
-  backdrop-filter: blur(2px);
   pointer-events: none;
+}
+
+.modal-layer:has(~ .drawer-layer:not(.hidden, .motion-closing)) > .modal-backdrop {
+  background: transparent;
 }
 .modal {
   position: relative;
@@ -1964,7 +2031,6 @@ input[type="checkbox"] {
 .drawer-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.52);
 }
 .drawer {
   position: relative;

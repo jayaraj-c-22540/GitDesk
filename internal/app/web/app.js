@@ -2991,9 +2991,10 @@ async function perform(
   }
 }
 
-function openPopover(anchor, content, width = 310) {
+function openPopover(anchor, content, width = 310, { palette = false } = {}) {
   const pop = $("#popover");
   const fresh = window.gitdeskMotion.retireOverlay(pop, 200);
+  pop.classList.toggle("command-palette", palette);
   state.popoverAnchor?.setAttribute("aria-expanded", "false");
   state.popoverAnchor = anchor;
   anchor.setAttribute("aria-expanded", "true");
@@ -3014,6 +3015,7 @@ function openPopoverAt(x, y, content, width = 270) {
   state.popoverAnchor = null;
   const pop = $("#popover");
   const fresh = window.gitdeskMotion.retireOverlay(pop, 200);
+  pop.classList.remove("command-palette");
   pop.innerHTML = content;
   pop.style.width = `${width}px`;
   window.gitdeskMotion.openOverlay(pop, { fresh });
@@ -3300,6 +3302,7 @@ function showModal({
   onSubmit,
   wide = false,
 }) {
+  if ($("#popover.command-palette:not(.hidden)")) closePopover();
   const layer = $("#modalLayer");
   const fresh = window.gitdeskMotion.retireOverlay(layer, 300);
   $("#modalEyebrow").textContent = eyebrow;
@@ -3756,16 +3759,18 @@ function openDrawer(tab = "branches") {
     return;
   }
   const layer = $("#drawerLayer");
-  const fresh = window.gitdeskMotion.retireOverlay(layer, 300);
+  if (layer.matches(":not(.hidden, .motion-closing)")) {
+    switchDrawerTab(tab);
+    return;
+  }
   state.drawer = tab;
-  window.gitdeskMotion.openOverlay(layer, { fresh });
   renderDrawer();
-  restartMotion($("#drawerContent"));
+  window.gitdeskMotion.openOverlay(layer);
 }
 function closeDrawer() {
   clearTimeout(drawerTransition);
   window.gitdeskMotion.finishContentChange($("#drawerContent"));
-  window.gitdeskMotion.closeOverlay($("#drawerLayer"), 300);
+  window.gitdeskMotion.closeOverlay($("#drawerLayer"), 330);
 }
 
 function switchDrawerTab(tab) {
@@ -4035,7 +4040,7 @@ const commands = {
       refreshState: false,
     }),
   "close-popover": () => closePopover(),
-  palette: (e) => commandPalette(e?.currentTarget || $(".command-button")),
+  palette: commandPalette,
   compare: () => {
     const repository = state.app.repository;
     const locals = repository.branches.filter((branch) => !branch.remote);
@@ -4200,7 +4205,8 @@ async function setDiffMode(mode) {
   }
 }
 
-function commandPalette(anchor) {
+function commandPalette() {
+  if ($("#modalLayer:not(.hidden, .motion-closing), #drawerLayer:not(.hidden, .motion-closing)")) return;
   const entries = [
     ["open-repository", "Open repository"],
     ["clone-repository", "Clone repository"],
@@ -4242,11 +4248,12 @@ function commandPalette(anchor) {
   ]);
   const hasRepository = !!workspaceRepository();
   openPopover(
-    anchor,
+    $(".command-button"),
     `<div class="popover-search"><input id="commandFilter" placeholder="Type a command"></div><div id="commandItems">${entries.map(([id, label]) => `<button class="popover-item" data-command="${id}" data-filter-value="${label.toLowerCase()}" ${!hasRepository && !independent.has(id) ? "disabled" : ""}>${html(label)}</button>`).join("")}</div>`,
-    390,
+    Math.min(390, window.innerWidth - 16),
+    { palette: true },
   );
-  setTimeout(() => $("#commandFilter")?.focus(), 0);
+  $("#commandFilter").focus({ preventScroll: true });
 }
 
 document.addEventListener("click", async (event) => {
@@ -5234,9 +5241,13 @@ document.addEventListener("keydown", (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
-    if (!$("#modalLayer").classList.contains("hidden")) closeModal();
-    else if (!$("#drawerLayer").classList.contains("hidden")) closeDrawer();
-    else closePopover();
+    if ($("#modalLayer:not(.hidden, .motion-closing)")) closeModal();
+    else if ($("#drawerLayer:not(.hidden, .motion-closing)")) closeDrawer();
+    else {
+      const paletteOpen = $("#popover.command-palette:not(.hidden, .motion-closing)");
+      closePopover();
+      if (paletteOpen) $(".command-button").focus({ preventScroll: true });
+    }
     return;
   }
   if (event.key === "F5") {
@@ -5252,7 +5263,7 @@ document.addEventListener("keydown", (event) => {
     $("#commitForm").requestSubmit();
   } else if (key === "k") {
     event.preventDefault();
-    commandPalette($(".command-button"));
+    commandPalette();
   } else if (key === "o" && !event.shiftKey) {
     event.preventDefault();
     dialogs.openRepository();

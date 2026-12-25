@@ -1055,7 +1055,6 @@ body .commit-detail .commit-file.selected {
   box-shadow: var(--shadow);
 }
 
-.modal-backdrop { backdrop-filter: none; background: rgba(8, 11, 18, 0.55); }
 .modal h2, .drawer h2 { font-size: 18px; font-weight: 550; letter-spacing: -0.4px; }
 
 #modalEyebrow:empty { display: none; }
